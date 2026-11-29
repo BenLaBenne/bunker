@@ -71,38 +71,95 @@ export function schemaStatements(dialect) {
   return S;
 }
 
-/** Migrations idempotentes : colonnes ajoutées après coup sur une base existante. */
+/** Migrations idempotentes : chaque table passe à la forme v3 quelle que soit sa
+ *  structure de départ (base v2 avec l'ancienne table `fighters`, déploiement
+ *  partiel…). Une colonne déjà présente n'est jamais touchée ; une erreur sur
+ *  une colonne n'arrête jamais le démarrage. */
 export async function migrateColumns(db) {
   const has = async (table, col) => {
     if (db.dialect === 'postgres') {
       const rows = await db.query(
-        `SELECT column_name FROM information_schema.columns WHERE table_name = ? AND column_name = ?`,
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
         [table, col]);
       return rows.length > 0;
     }
     const cols = await db.query(`PRAGMA table_info(${table})`);
     return cols.some(c => c.name === col);
   };
-  const add = async (table, col, pgType, sqType) => {
-    if (await has(table, col)) return;
-    const sql = db.dialect === 'postgres'
-      ? `ALTER TABLE ${table} ADD COLUMN ${col} ${pgType}`
-      : `ALTER TABLE ${table} ADD COLUMN ${col} ${sqType}`;
-    await db.exec(sql);
-    console.log(`[db] migration : ${table}.${col} ajouté`);
-  };
-  // Base v2 existante → colonnes utilisées par la v3
-  await add('matches', 'winner_id', 'INTEGER', 'INTEGER');
-  await add('match_players', 'cubes', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
-  await add('match_players', 'rank', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
-  await add('users', 'season_trophies', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
-  await add('users', 'matches', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
-  // Route des Trophées : fighter sélectionné (persisté entre les sessions)
-  await add('users', 'fighter', "TEXT DEFAULT 'ranger'", "TEXT DEFAULT 'ranger'");
-  // Panneau admin : flags présents même sur les bases plus anciennes
-  await add('users', 'is_admin', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0');
-  await add('users', 'banned', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0');
-  await add('users', 'trophies', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
+  // Forme v3 COMPLÈTE de chaque table : [table, colonne, type PG, type SQLite].
+  // La base v2 de production possède déjà users/sessions/matches/match_players/
+  // fighters/maps avec des structures anciennes → chaque colonne manquante est
+  // ajoutée ici au boot (ALTER TABLE ADD COLUMN), sans jamais supprimer de données.
+  const COLS = [
+    // users (base v2 déjà riche ; `fighter` = sélection persistée, route des Trophées)
+    ['users', 'fighter', "TEXT DEFAULT 'ranger'", "TEXT DEFAULT 'ranger'"],
+    ['users', 'is_admin', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'banned', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'suspended_until', 'TIMESTAMPTZ', 'TEXT'],
+    ['users', 'created_at', 'TIMESTAMPTZ', 'TEXT'],
+    ['users', 'last_login', 'TIMESTAMPTZ', 'TEXT'],
+    ['users', 'level', 'INTEGER DEFAULT 1', 'INTEGER DEFAULT 1'],
+    ['users', 'xp', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'trophies', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'season_trophies', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'wins', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'kills', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'deaths', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'matches', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['users', 'coins', 'INTEGER DEFAULT 500', 'INTEGER DEFAULT 500'],
+    ['users', 'settings', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
+    ['users', 'lang', "VARCHAR(4) DEFAULT 'fr'", "TEXT DEFAULT 'fr'"],
+    // sessions
+    ['sessions', 'created_at', 'TIMESTAMPTZ', 'TEXT'],
+    ['sessions', 'expires_at', 'TIMESTAMPTZ', 'TEXT'],
+    // matches
+    ['matches', 'mode', "VARCHAR(12) DEFAULT 'showdown'", "TEXT DEFAULT 'showdown'"],
+    ['matches', 'started_at', 'TIMESTAMPTZ', 'TEXT'],
+    ['matches', 'ended_at', 'TIMESTAMPTZ', 'TEXT'],
+    ['matches', 'winner_id', 'INTEGER', 'INTEGER'],
+    ['matches', 'winners', 'TEXT', 'TEXT'],
+    // match_players
+    ['match_players', 'uname', 'VARCHAR(16)', 'TEXT'],
+    ['match_players', 'is_bot', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['match_players', 'kills', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['match_players', 'deaths', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['match_players', 'damage', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['match_players', 'cubes', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['match_players', 'rank', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['match_players', 'survived_s', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['match_players', 'won', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
+    // fighters — la table v2 (rust/brick/volt…) n'a AUCUNE de ces colonnes v3
+    ['fighters', 'name', "VARCHAR(24) DEFAULT 'Fighter'", "TEXT DEFAULT 'Fighter'"],
+    ['fighters', 'role', "VARCHAR(24) DEFAULT ''", "TEXT DEFAULT ''"],
+    ['fighters', 'trophies', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['fighters', 'color', "VARCHAR(9) DEFAULT '#4aa3ff'", "TEXT DEFAULT '#4aa3ff'"],
+    ['fighters', 'hp', 'INTEGER DEFAULT 3600', 'INTEGER DEFAULT 3600'],
+    ['fighters', 'speed', 'INTEGER DEFAULT 220', 'INTEGER DEFAULT 220'],
+    ['fighters', 'ammo', 'INTEGER DEFAULT 3', 'INTEGER DEFAULT 3'],
+    ['fighters', 'reload', 'REAL DEFAULT 1.5', 'REAL DEFAULT 1.5'],
+    ['fighters', 'scale', 'REAL DEFAULT 1', 'REAL DEFAULT 1'],
+    ['fighters', 'descr', "TEXT DEFAULT ''", "TEXT DEFAULT ''"],
+    ['fighters', 'attack', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
+    ['fighters', 'super', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
+    ['fighters', 'sort', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
+    // maps
+    ['maps', 'name', 'VARCHAR(32)', 'TEXT'],
+    ['maps', 'data', 'TEXT', 'TEXT'],
+    ['maps', 'published', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
+    ['maps', 'created_at', 'TIMESTAMPTZ', 'TEXT'],
+    ['maps', 'updated_at', 'TIMESTAMPTZ', 'TEXT']
+  ];
+  for (const [t, c, pg, sq] of COLS) {
+    try {
+      if (await has(t, c)) continue;
+      await db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${db.dialect === 'postgres' ? pg : sq}`);
+      console.log(`[db] migration : ${t}.${c} ajouté`);
+    } catch (err) {
+      // 42701 = duplicate column (déploiements concurrents) — sinon on logue et on continue
+      if (err && err.code !== '42701') console.warn(`[db] migration ${t}.${c} ignorée :`, err.message);
+    }
+  }
 }
 
 /** Sauvegarde complète au boot. */

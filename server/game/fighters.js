@@ -93,6 +93,17 @@ function safeJson(s, dflt) {
   } catch { return dflt; }
 }
 
+const parseJson = (s) => { try { return typeof s === 'string' ? JSON.parse(s) : s; } catch { return null; } };
+
+/** Une ligne BDD est jouable si attack & super portent un `kind` connu.
+ *  Les vieilles lignes v2 (sans attack/super, ou '{}') sont rejetées puis
+ *  nettoyées au boot par le seed — sinon normalizeFighter les transformerait
+ *  en fighters fantômes avec des stats par défaut. */
+export function fighterRowPlayable(raw) {
+  const a = parseJson(raw && raw.attack), s = parseJson(raw && raw.super);
+  return !!(a && ATK_KINDS.includes(String(a.kind)) && s && SUP_KINDS.includes(String(s.kind)));
+}
+
 function normalizeAttack(a) {
   a = a && typeof a === 'object' ? a : {};
   const kind = String(a.kind || 'single');
@@ -205,6 +216,10 @@ export async function loadFighters(db) {
   const rows = await db.query('SELECT * FROM fighters ORDER BY sort, id');
   const list = [];
   for (const r of rows) {
+    if (!fighterRowPlayable(r)) {
+      console.warn('[fighters] ligne BDD obsolète ignorée :', r && r.id);
+      continue;
+    }
     const f = normalizeFighter(r);
     if (f) list.push(f);
     else console.warn('[fighters] ligne BDD invalide ignorée :', r && r.id);

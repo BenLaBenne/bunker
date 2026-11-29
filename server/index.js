@@ -16,8 +16,12 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 async function main() {
   await createDb();
   await runMigrations(db);
-  await seed(db);            // fighters + carte par défaut + admin env (idempotent)
-  await loadFighters(db);    // roster actif depuis la BDD
+  // Seed & roster : jamais fatals — le jeu démarre toujours avec les defaults
+  // (DEFAULT_FIGHTERS / carte Bunker) même si la BDD est dans un état inattendu.
+  try { await seed(db); }
+  catch (err) { console.warn('[bunker] seed en échec (défauts utilisés) :', err.message); }
+  try { await loadFighters(db); }
+  catch (err) { console.warn('[bunker] roster BDD illisible (defaults utilisés) :', err.message); }
 
   const app = express();
   app.disable('x-powered-by');

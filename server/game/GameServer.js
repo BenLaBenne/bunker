@@ -31,7 +31,11 @@ export function startGameServer(httpServer) {
       for (const r of rows) {
         try {
           const raw = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
-          list.push(finalizeMap({ ...raw, name: r.name }));
+          const m = raw && typeof raw === 'object' ? finalizeMap({ ...raw, name: r.name }) : null;
+          // Une carte jouable a des murs intérieurs ou des caisses — sinon
+          // (données v2 obsolètes, JSON vide…) on l'ignore, le bunker défaut reste.
+          if (m && (m.walls.length > 4 || m.crates.length > 0)) list.push(m);
+          else console.warn('[game] carte BDD sans contenu ignorée :', r.name);
         } catch { console.warn('[game] carte BDD illisible ignorée :', r.name); }
       }
       if (list.length) mapPool = list;
