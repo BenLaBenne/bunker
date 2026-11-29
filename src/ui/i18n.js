@@ -14,6 +14,8 @@ const FR = {
   play_solo: 'Survival', play_desc: 'Éliminez tous les autres joueurs/bots OU réparez le bunker à 100 % avant la fin du chrono. Tous les survivants gagnent si le bunker est réparé !',
   last_alive_hint: 'Plus que vous !',
   alarm_warning: 'Alarme — effondrement imminent, réparez ou survivez !',
+  sabotage_alert: 'SABOTAGE — station en brèche, progression perdue !',
+  zone_alert: '☢ Le radium envahit le bunker — reste dans la zone !',
   map_select: 'Map', select: 'Sélectionner', selected: 'Sélectionné', launch: 'Lancer', searching: 'Recherche de partie…',
   cancel: 'Annuler', waiting_players: 'En attente de joueurs…', invited_by: 'invité par',
   // Boutique
@@ -97,6 +99,8 @@ const EN = {
   play_solo: 'Survival', play_desc: 'Eliminate every other player/bot OR repair the bunker to 100% before the timer ends. If repaired, ALL survivors win together!',
   last_alive_hint: 'You are the last one!',
   alarm_warning: 'Alarm — collapse imminent, repair or survive!',
+  sabotage_alert: 'SABOTAGE — station breached, progress lost!',
+  zone_alert: '☢ Radium floods the bunker — stay inside the zone!',
   map_select: 'Map', select: 'Select', selected: 'Selected', launch: 'Launch', searching: 'Searching for a match…',
   cancel: 'Cancel', waiting_players: 'Waiting for players…', invited_by: 'invited by',
   buy: 'Buy', owned: 'Owned', not_enough: 'Not enough funds', category_all: 'All', cat_skins: 'Skins',

@@ -36,6 +36,8 @@ export class GameScene {
     this.kills = 0;
     this.aimDir = { x: 0, y: 1 };   // dernière direction de visée (assist)
     this.lockTarget = null;          // cible verrouillée (assist tactile)
+    this.__lastLockId = null;        // blip sonore seulement au changement de lock
+    this.regenT = 0; this.heartT = 0; // throttles (frames snapshot)
     this.alarmOn = false;
     // ensembles réutilisés (aucune allocation par snapshot)
     this._seen = new Set();
@@ -91,24 +93,34 @@ export class GameScene {
   /** FPS courant (tests/perf). */
   fps() { return this.renderer?.perf?.fps || 0; }
 
-  /** Visée : souris (desktop) ou assist tactile (verrouillage cône + tir auto). */
+  /** Visée : souris (desktop) ou assist tactile (verrouillage cône + tir auto).
+   *  L'aim assist marque la cible (brackets) dans LES DEUX modes : le serveur
+   *  corrige la trajectoire dans un cône — toucher devient naturel. */
   computeAim() {
     if (!this.renderer?.map || !this.snap || this.ended) return { active: false };
     const self = this.snap.me;
-    if (!self.alive) return { active: false };
+    if (!self.alive) {
+      if (this.renderer.assistId) this.renderer.setAssist(null);
+      return { active: false };
+    }
     let aimX = null, aimY = null;
+    let lockedP = null;
     const touchActive = this.renderer.isTouch && this.controls.joystickId !== null;
     if (this.controls.mouse.x !== null && !touchActive) {
       const w = this.renderer.screenToWorldTiles(this.controls.mouse.x, this.controls.mouse.y);
       const dx = w.x - self.x, dy = w.y - self.y;
       const len = Math.hypot(dx, dy) || 1;
-      if (len > 0.3) { aimX = dx / len; aimY = dy / len; }
+      if (len > 0.3) {
+        aimX = dx / len; aimY = dy / len;
+        // indicateur de lock desktop : la cible que l'assist va corriger
+        lockedP = this.pickTarget(self, aimX, aimY);
+      }
     } else if (this.renderer.isTouch) {
       // ASSIST tactile : verrouillage du meilleur ennemi visible dans un cône
-      const locked = this.pickTarget(self);
-      if (locked) {
+      lockedP = this.pickTarget(self, this.aimDir.x, this.aimDir.y);
+      if (lockedP) {
         // lissage : la visée glisse vers la cible (pas de snap téléporté)
-        const dx = locked.x - self.x, dy = locked.y - self.y;
+        const dx = lockedP.x - self.x, dy = lockedP.y - self.y;
         const len = Math.hypot(dx, dy) || 1;
         const k = 0.35;
         this.aimDir.x += (dx / len - this.aimDir.x) * k;
@@ -127,6 +139,13 @@ export class GameScene {
       aimX = this.controls.move.mx / len; aimY = this.controls.move.my / len;
     }
     if (aimX !== null) {
+      // blip sonore uniquement quand la cible verrouillée CHANGE
+      const lid = lockedP ? lockedP.id : null;
+      if (lid !== this.__lastLockId) {
+        this.__lastLockId = lid;
+        if (lid) audio.play('lock');
+      }
+      this.renderer.setAssist(lid);
       // tir auto tactile : bouton FIRE maintenu OU mode AUTO + cible verrouillée
       const autoFire = this.renderer.isTouch && this.controls.autoFire
         && this.lockTarget && this.lockTarget.d <= this.attackRange + 0.5;
@@ -136,12 +155,11 @@ export class GameScene {
     return { active: false };
   }
 
-  /** Meilleure cible visible : la plus proche dans un cône de 60° autour de la
-   *  visée actuelle (ou du déplacement). Maintient this.lockTarget + distance. */
-  pickTarget(self) {
+  /** Meilleure cible visible dans un cône de 60° autour de la direction donnée.
+   *  Maintient this.lockTarget ({p, d}) — utilisée par l'assist et le tir auto. */
+  pickTarget(self, ax, ay) {
     const players = this.snap.players || [];
     let best = null, bestScore = -1;
-    const ax = this.aimDir.x, ay = this.aimDir.y;
     for (const p of players) {
       const fog = this.map.fogState(Math.floor(p.x), Math.floor(p.y));
       if (fog !== 2) continue; // pas visible par moi → pas lockable
@@ -152,10 +170,10 @@ export class GameScene {
       const dot = nx * ax + ny * ay;
       if (dot < 0.5 && d > 1.6) continue; // hors cône (sauf très proche)
       const score = dot * 2 - d * 0.1;    // privilégie l'axe de visée, puis la proximité
-      if (score > bestScore) { bestScore = score; best = { p, d }; }
+      if (score > bestScore) { bestScore = score; best = p; }
     }
-    this.lockTarget = best;
-    return best ? best.p : null;
+    this.lockTarget = best ? { p: best, d: Math.hypot(best.x - self.x, best.y - self.y) } : null;
+    return best;
   }
 
   handleMessage(msg) {
@@ -219,11 +237,22 @@ export class GameScene {
     this.renderer.updateStations(snap.stations);
     this.hud.updateSnap(snap, this.cfg, state.user?.lang || 'fr');
     this.controls.setSpecialCooldown(snap.me.specialCd);
+    // zone radium (le serveur la referme → anneau client + teinte hors zone)
+    this.renderer.setZone(snap.zone);
     // dégâts subis → flash + son + shake
     if (this.lastHp !== null && snap.me.hp < this.lastHp && snap.me.alive) {
       this.renderer.hurtFlash = 0.4;
       this.renderer.addTrauma(0.3);
       audio.play('hit');
+    }
+    // régénération visible : PV remontent → pulses verts (throttle ≈0.4 s)
+    if (this.lastHp !== null && snap.me.alive && snap.me.hp > this.lastHp
+      && snap.me.hp < snap.me.maxHp) {
+      if (--this.regenT <= 0) { this.regenT = 6; this.renderer.regenPulse(); }
+    }
+    // battement de cœur quand la vie est critique
+    if (snap.me.alive && snap.me.hp < snap.me.maxHp * 0.3) {
+      if (--this.heartT <= 0) { this.heartT = 16; audio.play('heart'); }
     }
     this.lastHp = snap.me.hp;
     // événements
@@ -311,6 +340,19 @@ export class GameScene {
       case 'station_done': {
         toast(`🔧 ${ev.name} — ${ev.progress}%`);
         audio.play('repair');
+        break;
+      }
+      case 'breach': {
+        // sabotage façon Among Us : une station perd sa progression, klaxon
+        this.renderer.spawnBreachFx(ev.id);
+        this.renderer.addTrauma(0.25);
+        audio.play('sabotage');
+        toast(`🚨 ${t('sabotage_alert')}`, 'error');
+        break;
+      }
+      case 'zone_start': {
+        audio.play('zone');
+        toast(t('zone_alert'), 'error');
         break;
       }
       case 'match_over':

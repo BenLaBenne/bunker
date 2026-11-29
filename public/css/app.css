@@ -281,6 +281,12 @@ table.tbl tr:hover td { background: rgba(127,255,106,.04); }
 .abtn.small { width: 44px; height: 44px; font-size: 17px; }
 .abtn.auto { width: 62px; height: 44px; border-radius: 22px; font-size: 12px; letter-spacing: 1px; color: var(--muted); }
 .abtn.auto.on { border-color: var(--green); color: var(--green); background: rgba(127,255,106,.14); box-shadow: 0 0 12px rgba(127,255,106,.25); }
+/* compétence prête : pulsation dorée (feedback clair, façon Brawl Stars) */
+.abtn.ready { border-color: var(--amber); color: var(--amber); background: rgba(255,179,71,.16); animation: sp-ready 1s ease-in-out infinite; }
+@keyframes sp-ready {
+  0%, 100% { box-shadow: 0 0 6px rgba(255,179,71,.25); }
+  50% { box-shadow: 0 0 18px rgba(255,179,71,.75); transform: scale(1.06); }
+}
 .abtn:active { transform: scale(.94); border-color: var(--green); }
 .abtn .cd-overlay {
   position: absolute; inset: 0; border-radius: 50%; background: rgba(0,0,0,.65);

@@ -57,6 +57,12 @@ export class Match {
     this.endedAt = 0;
     this.startedAt = Date.now();
     this.persisted = false;
+    // Zone de radium qui se referme (force l'action en fin de partie)
+    const zx = this.map.w / 2, zy = this.map.h / 2;
+    const zr = Math.hypot(Math.max(zx, this.map.w - zx), Math.max(zy, this.map.h - zy));
+    this.zone = { cx: zx, cy: zy, r: zr, maxR: zr, announced: false };
+    this.nextSabotageAt = SERVER.SABOTAGE_FIRST_S;
+    this.regenAccum = 0;
 
     // Création des entités humaines puis remplissage par des bots
     let spawnIdx = 0;
@@ -95,7 +101,8 @@ export class Match {
       prevInteract: false,
       attackCd: 0, specialCd: 0,
       shieldHp: 0, shieldUntil: 0,
-      cloakUntil: 0, dashUntil: 0, stimUntil: 0,
+      cloakUntil: 0, dashUntil: 0, stimUntil: 0, boostUntil: 0,
+      vx: 0, vy: 0, lastDamagedAt: -99,
       spawnProtectUntil: 2.5,   // invulnérabilité au spawn (annulée au premier tir)
       connected: kind === 'human', disconnectAt: 0, botControlled: kind === 'bot',
       repairTarget: null,
@@ -228,6 +235,9 @@ export class Match {
     updateBots(this, dt);
     this.updateProjectiles(dt);
     this.updateHazards(dt);
+    this.updateRegen(dt);
+    this.updateZone(dt);
+    this.updateSabotage();
     this.checkWinConditions();
     this.snapAccum += dt;
     if (this.snapAccum >= 1 / SERVER.SNAPSHOT_HZ) {
@@ -241,6 +251,7 @@ export class Match {
       p.dir = DIR_FROM_VEC(mx, my);
       p.moving = true;
     } else p.moving = false;
+    const px = p.x, py = p.y;
     const step = speed * dt;
     // axe X puis axe Y (glissement le long des murs)
     if (mx) {
@@ -253,12 +264,15 @@ export class Match {
     }
     p.x = clamp(p.x, 0.4, this.map.w - 0.4);
     p.y = clamp(p.y, 0.4, this.map.h - 0.4);
+    // vitesse réelle (pour l'anticipation des balles : aim assist + bots)
+    p.vx = (p.x - px) / dt; p.vy = (p.y - py) / dt;
   }
 
   speedOf(p) {
     let s = p.stats.speed;
     if (this.clock < p.dashUntil) s *= 2.5;
     if (this.clock < p.stimUntil) s *= 1.2;
+    if (this.clock < p.boostUntil) s *= SERVER.KILL_BOOST_MULT; // adrénaline au kill
     return s;
   }
 
@@ -323,6 +337,46 @@ export class Match {
     }
   }
 
+  /**
+   * Aim assist AUTORITAIRE : cherche la meilleure cible dans un cône autour de
+   * la visée et corrige légèrement l'angle vers sa position ANTICIPÉE
+   * (position + vélocité × temps de vol). C'est ce qui rend le combat
+   * accessible façon Brawl Stars sans supprimer l'esquive.
+   */
+  assistAim(p, dx, dy) {
+    let best = null, bestErr = Infinity;
+    const aimAng = Math.atan2(dy, dx);
+    const speed = SERVER.PROJECTILE_SPEED;
+    for (const q of this.players.values()) {
+      if (q === p || !q.alive) continue;
+      if (this.clock < q.cloakUntil) continue;
+      if (this.clock < q.spawnProtectUntil) continue;
+      const ex = q.x - p.x, ey = q.y - p.y;
+      const d = Math.hypot(ex, ey);
+      if (d > p.stats.attack_range * 1.2 || d < 0.4) continue;
+      const ang = Math.atan2(ey, ex);
+      let err = ang - aimAng;
+      while (err > Math.PI) err -= 2 * Math.PI;
+      while (err < -Math.PI) err += 2 * Math.PI;
+      if (Math.abs(err) > SERVER.ASSIST_CONE) continue;
+      if (!los(this.map, p.x, p.y, q.x, q.y)) continue;
+      // anticipation : position future de la cible pendant le vol de la balle
+      const lead = Math.min(SERVER.ASSIST_LEAD * d / speed, SERVER.ASSIST_LEAD_MAX);
+      const px = q.x + clamp(q.vx * lead, -SERVER.ASSIST_LEAD_MAX, SERVER.ASSIST_LEAD_MAX);
+      const py = q.y + clamp(q.vy * lead, -SERVER.ASSIST_LEAD_MAX, SERVER.ASSIST_LEAD_MAX);
+      const pAng = Math.atan2(py - p.y, px - p.x);
+      let pErr = pAng - aimAng;
+      while (pErr > Math.PI) pErr -= 2 * Math.PI;
+      while (pErr < -Math.PI) pErr += 2 * Math.PI;
+      const score = Math.abs(pErr) + d * 0.02; // précision d'abord, proximité ensuite
+      if (score < bestErr) { bestErr = score; best = pErr; }
+    }
+    if (best === null) return { dx, dy };
+    const corr = clamp(best, -SERVER.ASSIST_CORRECT, SERVER.ASSIST_CORRECT);
+    const ang2 = aimAng + corr;
+    return { dx: Math.cos(ang2), dy: Math.sin(ang2) };
+  }
+
   tryAttack(p, aimX, aimY) {
     if (p.attackCd > 0) return;
     const st = p.stats;
@@ -330,7 +384,8 @@ export class Match {
     p.spawnProtectUntil = 0; // tirer casse la protection de spawn
     const ax = aimX || (p.input.mx || 0), ay = aimY || (p.input.my || 0.0001);
     const len = Math.hypot(ax, ay) || 1;
-    const dx = ax / len, dy = ay / len;
+    const aim = st.attack_type === 'melee' ? { dx: ax / len, dy: ay / len } : this.assistAim(p, ax / len, ay / len);
+    const dx = aim.dx, dy = aim.dy;
     p.dir = DIR_FROM_VEC(dx, dy);
     if (st.attack_type === 'melee') {
       let hitSomething = false;
@@ -401,7 +456,7 @@ export class Match {
           if (this.clock < q.cloakUntil) continue;
           if (this.clock < q.spawnProtectUntil) continue;
           if (pj.hitIds.has(q.id)) continue;
-          if (Math.hypot(q.x - pj.x, q.y - pj.y) < 0.42) {
+          if (Math.hypot(q.x - pj.x, q.y - pj.y) < SERVER.HIT_RADIUS) {
             // perte de dégâts avec la distance parcourue
             const trav = Math.hypot(pj.x - pj.ox, pj.y - pj.oy);
             const k = 1 - (pj.fall || 0) * Math.min(1, trav / (pj.range || 1));
@@ -438,11 +493,23 @@ export class Match {
     if (d <= 0) { if (attacker) attacker.damage += Math.round(dmg); return; }
     victim.hp -= d;
     victim.lastHitAt = this.clock; // les bots ripostent vers l'agresseur
+    victim.lastDamagedAt = this.clock; // coupe la régénération hors combat
     if (attacker) {
       attacker.damage += Math.round(Math.min(dmg, 50));
       victim.lastHitBy = attacker.id;
     }
     if (victim.hp <= 0) this.killPlayer(victim, attacker);
+  }
+
+  /** Régénération hors combat (façon Brawl Stars) : après REGEN_DELAY_S sans
+   *  dégâts, +REGEN_PCT% des PV max par seconde. Pass sur toutes les entités. */
+  updateRegen(dt) {
+    const heal = dt * SERVER.REGEN_PCT;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.hp >= p.maxHp) continue;
+      if (this.clock - p.lastDamagedAt < SERVER.REGEN_DELAY_S) continue;
+      p.hp = Math.min(p.maxHp, p.hp + p.maxHp * heal);
+    }
   }
 
   killPlayer(victim, attacker) {
@@ -457,6 +524,10 @@ export class Match {
       attacker.armor = Math.min(this.cfg.armorMax, attacker.armor + this.cfg.killArmorBonus);
       attacker.coinsPending += this.cfg.killCoins;
       attacker.xpPending += this.cfg.xpKill;
+      // récompense façon Brawl Stars : soin + adrénaline (le tueur reste agressif)
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + SERVER.KILL_HEAL);
+      attacker.boostUntil = this.clock + SERVER.KILL_BOOST_S;
+      attacker.lastDamagedAt = -99; // ne casse pas sa régén
     }
     this.pushEvent({
       type: 'kill', victim: victim.id, victimName: victim.uname,
@@ -472,12 +543,53 @@ export class Match {
     // phase d'alarme (≤45 s) : les zones dangereuses chauffent deux fois plus
     const alarm = this.chronoS - this.clock <= 45;
     const dps = SERVER.HAZARD_DPS * (alarm ? 2 : 1);
+    // progression de la fermeture (0 → 1) pour le dosage des dégâts hors zone
+    const closeP = Math.min(1, this.zone.maxR > 0
+      ? (this.zone.maxR - this.zone.r) / Math.max(1, this.zone.maxR - SERVER.ZONE_MIN_R) : 0);
+    const zoneDps = SERVER.ZONE_DPS_BASE + (SERVER.ZONE_DPS_MAX - SERVER.ZONE_DPS_BASE) * closeP;
     for (const p of this.players.values()) {
       if (!p.alive) continue;
       if (this.map.isHazard(Math.floor(p.x), Math.floor(p.y))) {
         this.applyDamage(p, dps * dt, null);
+      } else if (this.zone.r < this.zone.maxR - 0.01) {
+        const dz = Math.hypot(p.x - this.zone.cx, p.y - this.zone.cy);
+        if (dz > this.zone.r) this.applyDamage(p, zoneDps * dt, null); // radium
       }
     }
+  }
+
+  /** Zone de radium : après ZONE_DELAY_S le rayon sûr rétrécit jusqu'à
+   *  ZONE_MIN_R. Annoncée une fois aux clients (overlay + toast). */
+  updateZone(dt) {
+    if (this.clock < SERVER.ZONE_DELAY_S) return;
+    const z = this.zone;
+    if (!z.announced) {
+      z.announced = true;
+      this.pushEvent({ type: 'zone_start', cx: z.cx, cy: z.cy, r: Math.round(z.r * 10) / 10 });
+    }
+    if (z.r > SERVER.ZONE_MIN_R) {
+      z.r = Math.max(SERVER.ZONE_MIN_R, z.r - SERVER.ZONE_SHRINK * dt);
+    }
+  }
+
+  /** Sabotage façon Among Us : périodiquement une station en cours perd une
+   *  grosse part de sa progression (brèche). Événement global + klaxon. */
+  updateSabotage() {
+    if (this.clock < this.nextSabotageAt) return;
+    this.nextSabotageAt = this.clock + SERVER.SABOTAGE_INTERVAL_S + Math.random() * 10;
+    const cands = [];
+    for (const st of this.stations.values()) {
+      if (!st.done && st.progress > 0.03) cands.push(st);
+    }
+    if (!cands.length) return;
+    const st = cands[Math.floor(Math.random() * cands.length)];
+    st.progress = Math.max(0, st.progress - SERVER.SABOTAGE_DRAIN);
+    const def = this.map.stations.find(s => s.id === st.id);
+    this.pushEvent({
+      type: 'breach', id: st.id,
+      name: (def && def.name) || st.id,
+      progress: Math.round(this.bunkerProgress)
+    });
   }
 
   /* ---------------- victoire ---------------- */
@@ -601,6 +713,9 @@ export class Match {
       phase: this.phase,
       progress: Math.round(this.bunkerProgress),
       alive: this.aliveCount,
+      zone: this.zone.r < this.zone.maxR - 0.01
+        ? { cx: Math.round(this.zone.cx * 10) / 10, cy: Math.round(this.zone.cy * 10) / 10, r: Math.round(this.zone.r * 10) / 10 }
+        : null,
       me: {
         id: viewer.id, x: +viewer.x.toFixed(2), y: +viewer.y.toFixed(2),
         dir: viewer.dir, hp: Math.max(0, Math.round(viewer.hp)), maxHp: viewer.maxHp,

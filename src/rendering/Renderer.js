@@ -84,6 +84,12 @@ export class Renderer {
     this.ctxLost = false;
     this.__onResize = null;
     this.__onKey = null;
+    // gameplay feel : zone radium, cible verrouillée, résolution dynamique
+    this.zone = null;         // {cx, cy, r} en tuiles (anneau rouge)
+    this.assistId = null;     // entité pointée par l'aim assist (brackets)
+    this.fitZoom = 0;         // zoom max tactile pour garder ~9 tuiles visibles
+    this.__res = 0;           // résolution courante (DRS)
+    this.__initRes = 0;       // résolution initiale
   }
 
   get tierCfg() { return TIERS[this.tier]; }
@@ -92,6 +98,7 @@ export class Renderer {
     if (this.app) return;
     const dpr = window.devicePixelRatio || 1;
     const resolution = this.isTouch ? Math.min(dpr, 1.3) : Math.min(dpr, 1.75);
+    this.__res = resolution; this.__initRes = resolution;
     this.app = new PIXI.Application();
     await this.app.init({
       background: 0x05070a,
@@ -129,6 +136,11 @@ export class Renderer {
 
     this.aimGfx = new PIXI.Graphics();
     this.overlayLayer.addChild(this.aimGfx);
+    // anneau de la zone radium (coordonnées monde) + teinte écran hors zone
+    this.zoneGfx = new PIXI.Graphics();
+    this.overlayLayer.addChild(this.zoneGfx);
+    this.zoneTint = new PIXI.Graphics();
+    this.app.stage.addChild(this.zoneTint);
     this.vignette = new PIXI.Sprite(PIXI.Texture.WHITE);
     this.vignette.anchor.set(0.5, 0.5);
     this.overlayLayer.addChild(this.vignette);
@@ -164,7 +176,22 @@ export class Renderer {
   }
 
   resize() {
-    if (this.app && this.app.renderer) this.app.renderer.resize(window.innerWidth, window.innerHeight);
+    if (this.app && this.app.renderer) {
+      if (this.__res > 0) this.app.renderer.resize(window.innerWidth, window.innerHeight, this.__res);
+      else this.app.renderer.resize(window.innerWidth, window.innerHeight);
+    }
+    // tactile portrait/petit écran : dézoom pour garder ~9 tuiles de visibilité
+    if (this.isTouch) {
+      const m = Math.min(window.innerWidth, window.innerHeight);
+      this.fitZoom = Math.max(0.5, Math.min(1.0, m / (9.5 * TILE)));
+    }
+  }
+
+  /** Résolution dynamique (DRS) : garde le FPS haut sur mobiles modestes. */
+  setResolution(r) {
+    if (!this.app || !this.app.renderer) return;
+    this.__res = r;
+    this.app.renderer.resize(window.innerWidth, window.innerHeight, r);
   }
 
   /** Détruit proprement le canvas et tous les listeners / textures cuisées. */
@@ -258,6 +285,7 @@ export class Renderer {
     this.textures = textures;
     this.selfId = selfId;
     this.vignette.texture = textures.vignette;
+    this.zone = null; this.assistId = null;
     this.freeBakedTextures();
     this.chunkLayer.removeChildren();
     this.decalLayer.removeChildren();
@@ -276,7 +304,7 @@ export class Renderer {
     this.hurtDirSprite.anchor.set(0.5, 0.5);
     this.hurtDirSprite.visible = false;
     this.overlayLayer.addChild(this.hurtDirSprite);
-    this.overlayLayer.addChild(this.aimGfx, this.vignette, this.alarmGfx);
+    this.overlayLayer.addChild(this.aimGfx, this.zoneGfx, this.vignette, this.alarmGfx);
     this.entities.clear();
     this.projectiles.clear();
     this.stationObjs.clear();
@@ -725,6 +753,14 @@ export class Renderer {
 
   updateEntity(id, d, isSelf) {
     const ent = this.ensureEntity(id, d.name, d.fighter, d.skin);
+    // vélocité perçue entre snapshots → extrapolation fluide (viser juste)
+    const nowMs = performance.now();
+    if (ent.__snapT && (d.x !== ent.targetX || d.y !== ent.targetY)) {
+      const dtS = Math.min(0.2, Math.max(1 / 30, (nowMs - ent.__snapT) / 1000));
+      ent.velX = (d.x - ent.targetX) / dtS;
+      ent.velY = (d.y - ent.targetY) / dtS;
+    }
+    ent.__snapT = nowMs;
     ent.targetX = d.x; ent.targetY = d.y; ent.dir = d.dir;
     if (d.fighter) ent.fighterId = d.fighter;
     if (isSelf && d.hp !== undefined) {
@@ -770,6 +806,44 @@ export class Renderer {
     ent.emoteTag.text = text.slice(0, 24);
     ent.emoteTag.visible = true;
     ent.emoteUntil = performance.now() + 2600;
+  }
+
+  /** Cible pointée par l'aim assist (brackets rouges pulsés). */
+  setAssist(id) { this.assistId = id || null; }
+
+  /** Zone radium envoyée par le serveur (null = pas encore fermée). */
+  setZone(z) {
+    this.zone = z ? { cx: z.cx, cy: z.cy, r: z.r } : null;
+    if (!this.zone && this.zoneGfx) this.zoneGfx.clear();
+    if (!this.zone && this.zoneTint) this.zoneTint.clear();
+  }
+
+  /** Pulses verts de régénération sur soi (PV remontent). */
+  regenPulse() {
+    const self = this.entities.get(this.selfId);
+    if (!self || self.culled) return;
+    this.spawnParticle(topX(self.x) + (Math.random() - 0.5) * 22, topX(self.y) + 8,
+      (Math.random() - 0.5) * 8, -26, 0.5, this.textures.glowGreen, 0.28, 0x7fff6a);
+  }
+
+  /** Explosion rouge + étincelles sur une station sabotée (brèche). */
+  spawnBreachFx(stationId) {
+    const def = this.map?.stations.find(s => s.id === stationId);
+    if (!def) return;
+    const wx = def.x * TILE + TILE / 2, wy = def.y * TILE + TILE / 2;
+    const s = new PIXI.Sprite(this.textures.glowRed);
+    s.anchor.set(0.5, 0.5); s.x = wx; s.y = wy; s.scale.set(1.6); s.blendMode = 'add';
+    this.entLayer.addChild(s);
+    this.effects.push({ sprite: s, life: 0.8, update(dt, self) {
+      self.life -= dt;
+      s.alpha = Math.max(0, self.life / 0.8) * 0.8;
+      s.scale.set(1.6 + (0.8 - self.life) * 3);
+    } });
+    for (let i = 0; i < 9; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 30 + Math.random() * 80;
+      this.spawnParticle(wx, wy, Math.cos(a) * sp, Math.sin(a) * sp, 0.4,
+        this.textures.glowAmber, 0.22, 0xff7a50);
+    }
   }
 
   /** Texte flottant (popup dégâts / kills) — un PIXI.Text par popup, courte vie. */
@@ -883,9 +957,12 @@ export class Renderer {
     const now = performance.now();
     const screen = this.app.screen;
     const self = this.entities.get(this.selfId);
-    const zoom = Math.max(0.7, Math.min(1.8, state.settings.zoom || 1.25));
+    const zoomBase = Math.max(0.7, Math.min(1.8, state.settings.zoom || 1.25));
     this.zoomPunch = Math.max(0, this.zoomPunch - dt * 2.2);
-    this.camera.zoom = zoom * (1 + this.zoomPunch * 0.07);
+    let zoom = zoomBase * (1 + this.zoomPunch * 0.07);
+    // tactile : ne jamais zoomer plus que fitZoom (≈9 tuiles visibles en portrait)
+    if (this.isTouch && this.fitZoom) zoom = Math.min(zoom, this.fitZoom * (1 + this.zoomPunch * 0.07));
+    this.camera.zoom = zoom;
     const z = this.camera.zoom;
     if (self) {
       const tx = topX(self.x);
@@ -916,8 +993,15 @@ export class Renderer {
     // interpolation des entités + animation + halos
     const cfg = this.tierCfg;
     for (const ent of this.entities.values()) {
-      ent.x += (ent.targetX - ent.x) * Math.min(1, dt * 13);
-      ent.y += (ent.targetY - ent.y) * Math.min(1, dt * 13);
+      // extrapolation courte (60 ms) vers l'avant : compense la latence des
+      // snapshots — la position rendue correspond à la position serveur réelle
+      let lx = ent.targetX, ly = ent.targetY;
+      if (ent.velX || ent.velY) {
+        lx = ent.targetX + Math.max(-0.35, Math.min(0.35, ent.velX * 0.06));
+        ly = ent.targetY + Math.max(-0.35, Math.min(0.35, ent.velY * 0.06));
+      }
+      ent.x += (lx - ent.x) * Math.min(1, dt * 15);
+      ent.y += (ly - ent.y) * Math.min(1, dt * 15);
       const wx = topX(ent.x), wy = topX(ent.y);
       const inView = wx >= viewX0 && wx <= viewX1 && wy >= viewY0 && wy <= viewY1;
       if (!inView) {
@@ -1061,6 +1145,38 @@ export class Renderer {
           .stroke({ color: 0xffb347, width: 2, alpha: pulse * 0.9, cap: 'round' });
       }
       this.aimGfx.circle(ex, ey, 1.6).fill({ color: 0xffe9c0, alpha: pulse });
+      // brackets de lock : la cible que l'aim assist va toucher (desktop + tactile)
+      if (this.assistId) {
+        const a = this.entities.get(this.assistId);
+        if (a && !a.culled) {
+          const wx = topX(a.x), wy = topX(a.y);
+          const r0 = 24, r1 = 11;
+          const lockPulse = 0.75 + Math.sin(now / 110) * 0.25;
+          for (let i = 0; i < 4; i++) {
+            const ca = Math.cos(Math.PI / 4 + i * Math.PI / 2);
+            const sa = Math.sin(Math.PI / 4 + i * Math.PI / 2);
+            this.aimGfx.moveTo(wx + ca * r0, wy + sa * r0).lineTo(wx + ca * r1, wy + sa * r1)
+              .stroke({ color: 0xff5d5d, width: 2.4, alpha: lockPulse, cap: 'round' });
+          }
+        }
+      }
+    }
+
+    // zone radium : anneau rouge monde + teinte écran quand on est dehors
+    if (this.zone && self) {
+      this.zoneGfx.clear();
+      const zx = this.zone.cx * TILE, zy = this.zone.cy * TILE, zr = this.zone.r * TILE;
+      this.zoneGfx.circle(zx, zy, zr).stroke({ color: 0xff2020, width: 9, alpha: 0.16 });
+      this.zoneGfx.circle(zx, zy, zr).stroke({ color: 0xff4040, width: 2.5, alpha: 0.6 + Math.sin(now / 300) * 0.2 });
+      const outside = Math.hypot(topX(self.x) - zx, topX(self.y) - zy) > zr;
+      this.zoneTint.clear();
+      if (outside) {
+        this.zoneTint.rect(0, 0, screen.width, screen.height)
+          .fill({ color: 0xff1a1a, alpha: 0.09 + Math.sin(now / 220) * 0.05 });
+      }
+    } else if (this.zoneGfx) {
+      this.zoneGfx.clear();
+      this.zoneTint?.clear();
     }
 
     // tracers (un seul Graphics)
@@ -1153,12 +1269,18 @@ export class Renderer {
       }
     } else if (this.alarmGfx) this.alarmGfx.clear();
 
-    // flash de dégâts (plus sobre) + chevron directionnel
+    // flash de dégâts (plus sobre) / battement low-HP / chevron directionnel
+    const lowHp = self && self.hpMax && self.sprite.visible
+      && (self.hpAbs ?? 1) / self.hpMax < 0.3;
     if (this.hurtFlash > 0) {
       this.hurtFlash -= dt;
       this.hurtOverlay.clear();
       this.hurtOverlay.rect(0, 0, screen.width, screen.height)
         .fill({ color: 0xff2020, alpha: Math.min(0.12, this.hurtFlash * 0.5) });
+    } else if (lowHp) {
+      this.hurtOverlay.clear();
+      this.hurtOverlay.rect(0, 0, screen.width, screen.height)
+        .fill({ color: 0xd01414, alpha: 0.045 + Math.abs(Math.sin(now / 640)) * 0.05 });
     } else if (this.hurtOverlay) this.hurtOverlay.clear();
     if (this.hurtDirSprite) {
       if (this.hurtDir && now < this.hurtDir.until && self && !self.culled) {
@@ -1198,8 +1320,19 @@ export class Renderer {
         }
       }
       this.perf.fps = Math.round(this.perf.ema);
+      // résolution dynamique (DRS) : baisse si FPS bas, remonte si ça respire
+      if (now - (this.__lastResChange || 0) > 3000) {
+        const r = this.app.renderer.resolution || this.__res;
+        if (this.perf.ema < 40 && r > 0.75) {
+          this.__lastResChange = now;
+          this.setResolution(Math.max(0.75, r - 0.15));
+        } else if (this.perf.ema > 57 && this.__initRes && r < this.__initRes - 0.01) {
+          this.__lastResChange = now;
+          this.setResolution(Math.min(this.__initRes, r + 0.15));
+        }
+      }
       if (this.perfEl && !this.perfEl.classList.contains('hidden')) {
-        this.perfEl.textContent = `FPS ${this.perf.fps} · T${this.tier} · entités ${this.entities.size} · parts ${this.particles.length} · chunks ${this.chunkSprites.size} · décals ${this.decals.length}`;
+        this.perfEl.textContent = `FPS ${this.perf.fps} · T${this.tier} · res ${(this.app.renderer.resolution || 0).toFixed(2)} · entités ${this.entities.size} · parts ${this.particles.length} · chunks ${this.chunkSprites.size} · décals ${this.decals.length}`;
       }
     }
   }

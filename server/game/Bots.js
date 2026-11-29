@@ -6,6 +6,8 @@ import { astarFloor } from './Pathfinding.js';
 import { pointVisible, los } from './Vision.js';
 import { SERVER } from '../config.js';
 
+const clamp2 = (v) => Math.max(-1.0, Math.min(1.0, v));
+
 function pathTo(match, bot, tx, ty) {
   return astarFloor(match.map, Math.floor(bot.x), Math.floor(bot.y), tx, ty);
 }
@@ -47,6 +49,7 @@ export function updateBots(match, dt) {
     if (!bot.alive || match.phase === 'ended') continue;
     if (bot.kind === 'human' && bot.connected) continue;
     const b = bot.bot;
+    bot.vx = 0; bot.vy = 0; // vélocité réelle recalculée par moveEntity si déplacement
     bot.attackCd = Math.max(0, bot.attackCd - dt);
     bot.specialCd = Math.max(0, bot.specialCd - dt);
 
@@ -123,10 +126,14 @@ export function updateBots(match, dt) {
             b.path = null;
           }
         }
-        // tir avec erreur de visée (LOS testée à chaque tir)
+        // tir avec erreur de visée + ANTICIPATION (lead) : vise là où la cible
+        // sera quand la balle arrive — les duels restent gagnables mais réels
         if (bot.attackCd <= 0 && d <= bot.stats.attack_range
             && los(match.map, bot.x, bot.y, enemy.x, enemy.y)) {
-          const ang = Math.atan2(enemy.y - bot.y, enemy.x - bot.x) + (Math.random() - 0.5) * diff.aimError;
+          const tFly = d / SERVER.PROJECTILE_SPEED;
+          const leadT = Math.min(tFly, 1.0);
+          const tx = enemy.x + clamp2(enemy.vx * leadT), ty2 = enemy.y + clamp2(enemy.vy * leadT);
+          const ang = Math.atan2(ty2 - bot.y, tx - bot.x) + (Math.random() - 0.5) * diff.aimError;
           match.tryAttack(bot, Math.cos(ang), Math.sin(ang));
         }
         // compétence spéciale

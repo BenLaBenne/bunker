@@ -254,6 +254,8 @@ export class Controls {
     const ceil = Math.ceil(remain);
     if (ceil === this.__lastCd) return;
     this.__lastCd = ceil;
+    // prêt → pulsation lumineuse du bouton (feedback Brawl Stars)
+    this.specialBtn.classList.toggle('ready', remain <= 0);
     let overlay = this.specialBtn.querySelector('.cd-overlay');
     if (remain > 0) {
       if (!overlay) {
