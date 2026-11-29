@@ -1,8 +1,10 @@
-// server/routes.js — API HTTP : auth simple (uname & pword) + santé + paramètres.
+// server/routes.js — API HTTP : auth simple (uname & pword), santé, paramètres,
+// route des Trophées (fighters débloqués + sélection).
 import { Router } from 'express';
 import { db } from './db/index.js';
 import { hashPassword, verifyPassword, createSession, destroySession, setSessionCookie,
          clearSessionCookie, requireAuth, publicUser, validateUname, validatePassword } from './auth.js';
+import { FIGHTERS, unlockedIds } from './game/fighters.js';
 
 const now = () => new Date().toISOString();
 /** Rate-limit mémoire très simple (fenêtre glissante par IP+route). */
@@ -71,6 +73,36 @@ export function apiRoutes() {
   });
 
   r.get('/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
+
+  // ---------- Route des Trophées ----------
+  // Liste complète des fighters + état de déblocage selon les trophées du joueur.
+  r.get('/fighters', requireAuth, (req, res) => {
+    const tr = req.user.trophies || 0;
+    const unlocked = unlockedIds(tr);
+    res.json({
+      fighters: FIGHTERS.map(f => ({
+        id: f.id, name: f.name, role: f.role, trophies: f.trophies, color: f.color,
+        hp: f.hp, speed: f.speed, ammo: f.ammo, reload: f.reload,
+        attack: { kind: f.attack.kind, name: f.attack.name, dmg: f.attack.dmg, range: f.attack.range },
+        super: { kind: f.super.kind, name: f.super.name, desc: f.super.desc },
+        desc: f.desc, unlocked: unlocked.includes(f.id)
+      })),
+      unlocked, selected: req.user.fighter || 'ranger', trophies: tr
+    });
+  });
+
+  // Sélection du fighter (persistée — utilisée au prochain match).
+  r.post('/fighter', requireAuth, async (req, res) => {
+    try {
+      const id = String(req.body?.fighter || '');
+      const tr = req.user.trophies || 0;
+      const f = FIGHTERS.find(x => x.id === id);
+      if (!f) return res.status(400).json({ error: 'BAD_FIGHTER' });
+      if (tr < f.trophies) return res.status(403).json({ error: 'FIGHTER_LOCKED', needed: f.trophies });
+      await db.query('UPDATE users SET fighter = ? WHERE id = ?', [id, req.user.id]);
+      res.json({ ok: true, fighter: id });
+    } catch (err) { console.error('[fighter]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
 
   // ---------- Paramètres du joueur (contrôles PC/mobile, sons…) ----------
   r.post('/settings', requireAuth, async (req, res) => {

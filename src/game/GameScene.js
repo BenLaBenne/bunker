@@ -1,10 +1,13 @@
 // src/game/GameScene.js — Scène de match côté client : réception des snapshots,
 // prédiction locale du déplacement, interpolation des autres joueurs, extrapolation
-// des balles, auto-visée (mobile + assistance PC), spectateur après élimination.
+// des balles, joysticks BrawlStars (drag-viser / relâcher-tirer / tap auto-visé),
+// stats par fighter (portée, dispersion, grenades lobées), supers avec animation
+// de saut, spectateur après élimination.
 import { moveCircle, losClear, setCollisionMap, setCrates } from './physics.js';
 import { sfx } from '../audio.js';
 
 const TAU = Math.PI * 2;
+const clamp01 = v => Math.max(0.25, Math.min(1, v));
 
 export class GameScene {
   constructor(app, renderer, fx, hud, controls, net, settings = {}) {
@@ -21,6 +24,11 @@ export class GameScene {
     this.inputTimer = null;
     this.aimShowT = 0;
     this.onContinue = null;
+    this.leapAnims = new Map();     // id → {x0,y0,x1,y1,t,d}
+    this._firePulse = null;
+    this._superPulse = null;
+    this._autoAd = 0.55;
+    this._mx = 0; this._my = 0;
 
     net.onMsg('st', (m) => this.onSnapshot(m));
     net.onMsg('end', (m) => this.onEnd(m));
@@ -38,20 +46,25 @@ export class GameScene {
     this.youId = msg.you.id;
     this.nameOf = new Map(msg.roster.map(r => [r.id, r.uname]));
     this.colorOf = new Map(msg.roster.map(r => [r.id, msg.colors[r.color % msg.colors.length]]));
+    this.fightersById = new Map((msg.fighters || []).map(f => [f.id, f]));
+    this.fighterOfId = new Map(msg.roster.map(r => [r.id, r.fighter || 'ranger']));
+    this.myF = this.fightersById.get(msg.you.fighter) || this.fightersById.get('ranger') ||
+      { attack: { kind: 'single', spread: 0.05, range: 620, speed: 860, radius: 0 },
+        super: { kind: 'barrage', spread: 0.18, range: 640, radius: 0 }, speed: 220 };
 
     this.crates = msg.map.crates.map(c => ({ id: c.id, x: c.x, y: c.y, hp: 1200 }));
     setCollisionMap(msg.map, this.crates, 26);
     this.map = msg.map;
 
     this.rend.buildMap(msg.map, msg.cfg);
-    this.rend.setRoster(msg.roster, msg.colors, this.youId);
+    this.rend.setRoster(msg.roster, msg.colors, this.youId, this.fightersById);
     this.rend.resize(this.app.renderer.screen.width, this.app.renderer.screen.height);
     this.fx.reset();
 
     const [sx, sy] = msg.map.spawns[msg.you.spawn] || [1200, 1200];
     this.self = {
       x: sx, y: sy, px: sx, py: sy, ang: 0,
-      hp: msg.cfg.hp, mhp: msg.cfg.hp, ammo: msg.cfg.ammo, ammoT: 0, chg: 0, cubes: 0
+      hp: this.myF.hp, mhp: this.myF.hp, ammo: this.myF.ammo, ammoT: 0, chg: 0, cubes: 0
     };
     this.serverSelf = { x: sx, y: sy };
 
@@ -63,11 +76,23 @@ export class GameScene {
     this.active = true;
     this.matchT = 0;
     this.endShown = false;
+    this.leapAnims.clear();
+    this._firePulse = null;
+    this._superPulse = null;
+    this._specBannerDone = false;
 
     this.hud.hideEnd();
     this.hud.spectate(null);
     this.hud.show();
-    this.hud.setMobile(this.controls.mobile);
+    const touch = this.controls.isTouch;
+    this.hud.setMobile(touch);
+    if (!touch) {
+      this.hud.setHint(this.controls.mode === 'mouse'
+        ? 'ZQSD déplacer · souris viser · clic tirer · clic droit SUPER · E = SUPER auto'
+        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER');
+    } else this.hud.setHint('');
+    this.hud.setFighter(this.myF);
+    this.hud.banner(this.myF.name, this.myF.role + ' — ' + (this.myF.desc || ''), 2200);
 
     clearInterval(this.inputTimer);
     this.inputTimer = setInterval(() => this.sendInput(), 50);
@@ -149,14 +174,29 @@ export class GameScene {
           }
           break;
         }
+        case 'melee': {
+          const mine = e.id === this.youId;
+          if (mine || Math.hypot(e.x - this.self.px, e.y - this.self.py) < 1100) {
+            this.fx.onMelee(e.x, e.y, e.a, e.r, mine);
+            if (mine) sfx.play('shoot');
+          }
+          break;
+        }
+        case 'leap': {
+          this.leapAnims.set(e.id, { x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1, t: 0, d: Math.max(0.1, e.d) });
+          this.fx.ring(e.x0, e.y0, 70, 0xff9d2e, 0.3);
+          if (e.id === this.youId) sfx.play('super');
+          break;
+        }
         case 'hit': {
           const mineVictim = e.v === this.youId;
           this.rend.flashUnit(e.v);
           // agrégation des plombs par victime (1 seul chiffre lisible)
           const k = e.v;
           const agg = (this._dmgAgg ||= new Map());
-          const cur = agg.get(k) || { x: e.x, y: e.y, d: 0 };
+          const cur = agg.get(k) || { x: e.x, y: e.y, d: 0, p: false };
           cur.d += e.d; cur.x = e.x; cur.y = e.y;
+          if (e.p) cur.p = true;
           agg.set(k, cur);
           if (mineVictim) { sfx.play('hurt'); this.vibrate(35); }
           break;
@@ -175,7 +215,6 @@ export class GameScene {
             sfx.play('hurt');
             const rank = this.aliveCount() + 1;
             this.hud.banner('ÉLIMINÉ', `Rang #${rank}`, 2200);
-            this.hud.setMobile(false);
             // spectateur : suit le tueur sinon le premier vivant
             this.spectateId = e.k && e.k !== this.youId ? e.k : this.firstAliveId();
           } else if (isMyKill) {
@@ -193,6 +232,7 @@ export class GameScene {
         case 'crate': this.fx.onCrate(e.x, e.y); break;
         case 'super': {
           if (e.id === this.youId) sfx.play('super');
+          if (e.k === 'charge' || e.k === 'leap') this.fx.ring(e.x, e.y, 90, 0xc46bff, 0.35);
           break;
         }
         case 'boom': {
@@ -212,11 +252,9 @@ export class GameScene {
     }
     // dégâts agrégés → chiffres flottants
     if (this._dmgAgg && this._dmgAgg.size) {
-      for (const [v, { x, y, d }] of this._dmgAgg) {
+      for (const [v, { x, y, d, p }] of this._dmgAgg) {
         const mineVictim = v === this.youId;
-        const myKill = false;
-        const dealt = false;
-        this.fx.dmg(x, y, d, mineVictim ? 0xff6a6a : 0xffd23e, d >= 900);
+        this.fx.dmg(x, y, d, p ? 0x8bff6a : mineVictim ? 0xff6a6a : 0xffd23e, d >= 900);
         this.fx.onHit(x, y, mineVictim);
       }
       this._dmgAgg.clear();
@@ -243,7 +281,8 @@ export class GameScene {
     const win = m.you && m.you.rank === 1;
     sfx.play(win ? 'win' : 'lose');
     this.hud.spectate(null);
-    setTimeout(() => this.hud.showEnd(m.results, m.you.id, m.you.gains), win ? 600 : 400);
+    this.endUnlocked = (m.you && m.you.unlocked) || null;
+    setTimeout(() => this.hud.showEnd(m.results, m.you.id, m.you.gains, m.you.trophies), win ? 600 : 400);
   }
 
   // ---------- Boucle ----------
@@ -253,30 +292,50 @@ export class GameScene {
       { x: this.self.px, y: this.self.py },
       (x, y) => this.rend.screenToWorld(x, y)
     );
+    this._mx = c.move.x; this._my = c.move.y;
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return;
 
+    // ---- Progression des animations de saut ----
+    for (const [id, a] of this.leapAnims) {
+      a.t += dt;
+      if (a.t >= a.d) this.leapAnims.delete(id);
+    }
+
+    // ---- Pulses de tir / super (BrawlStars : tap ou relâchement de drag) ----
+    this.consumePulses(c);
+
     // ---- Visée + assistance ----
-    let aim = c.aimAng;
+    let aim = this.self.ang;
     this.lastAimTarget = null;
-    if (c.mobile) {
-      if (c._fireBtn || c._pulseAuto > 0) {
-        const t = this.autoTarget();
-        if (t) { aim = t.aim; this.lastAimTarget = t; }
-      } else if (c.aimDrag) {
-        aim = c.aimDrag.ang;
-      } else if (c.move.x || c.move.y) {
-        aim = Math.atan2(c.move.y, c.move.x);   // par défaut : face à la direction
-      }
-    } else {
+    let aimingSuper = false;
+    if (c.mode === 'mouse') {
+      aim = c.aimAng;
       const t = this.coneAssist(aim);
       if (t) { aim = t.aim; this.lastAimTarget = t; }
+    } else if (this._firePulse) {
+      aim = this._firePulse.ang;
+    } else if (c.autoFire) {
+      const t = this.autoTarget();
+      aim = t ? t.aim : this.self.ang;
+      if (t) this.lastAimTarget = t;
+    } else if (c.aiming === 'super') {
+      aim = c.aimAng; aimingSuper = true;
+    } else if (c.aiming === 'attack') {
+      aim = c.aimAng;
+      const t = this.coneAssist(aim, 0.14);
+      if (t) { aim = t.aim; this.lastAimTarget = t; }
+    } else if (c.move.x || c.move.y) {
+      aim = Math.atan2(c.move.y, c.move.x);   // par défaut : face à la direction
     }
     this.self.ang = aim;
 
     // ---- Prédiction locale du déplacement ----
-    if (!this.dead) {
-      const sp = this.cfg.speed * dt;
+    const meRow = s.p.find(r => r[0] === this.youId);
+    const selfLeaping = this.leapAnims.has(this.youId);
+    const selfDashing = meRow && (meRow[6] & 64);
+    if (!this.dead && !selfLeaping && !selfDashing) {
+      const sp = (this.myF.speed || this.cfg.speed || 220) * dt;
       const [nx, ny] = moveCircle(this.self.x, this.self.y, c.move.x * sp, c.move.y * sp, 24);
       this.self.x = nx; this.self.y = ny;
       // correction douce vers la position serveur
@@ -290,30 +349,22 @@ export class GameScene {
       this.self.px = this.self.x; this.self.py = this.self.y;
     }
 
-    // ---- Super ----
-    if (c.takeSuperTap() && !this.dead && this.self.chg >= 1) {
-      this.net.superReq();
-      sfx.play('super');
-    }
-
-    // ---- Rendu des unités (interpolation des autres) ----
-    const states = this.buildStates(s);
+    // ---- Rendu des unités (interpolation des autres + saut) ----
+    const states = this.buildStates(s, dt);
     this.rend.updateUnits(states, dt);
 
     // ---- Balles (extrapolation exacte à vitesse constante) ----
     const now = performance.now();
-    const bl = s.b.map(([id, x, y, ang, kind]) => {
-      const spd = kind === 1 ? this.cfg.superSpeed : this.cfg.bulletSpeed;
+    const bl = s.b.map(([id, x, y, ang, kind, spd]) => {
+      const speed = spd || this.bulletSpeedFallback();
       const tAhead = Math.min(0.25, (now - s.recv) / 1000);
-      return { id, x: x + Math.cos(ang) * spd * tAhead, y: y + Math.sin(ang) * spd * tAhead, ang, kind };
+      return { id, x: x + Math.cos(ang) * speed * tAhead, y: y + Math.sin(ang) * speed * tAhead, ang, kind };
     });
     this.rend.updateBullets(bl, dt);
 
     // ---- Indicateur de visée ----
     this.aimShowT = Math.max(0, this.aimShowT - dt);
-    const showAim = !this.dead && (!c.mobile || c.aimDrag || c._fireBtn || c._pulseAuto > 0 || this.aimShowT > 0);
-    this.rend.setAim(showAim, this.self.px, this.self.py, aim, this.cfg.spread * 1.35, this.cfg.range);
-    if (this.lastAimTarget) this.rend.highlightTarget(this.lastAimTarget.x, this.lastAimTarget.y);
+    this.updateAimIndicator(c, aim, aimingSuper);
 
     // ---- Caméra ----
     let cam = { x: this.self.px, y: this.self.py };
@@ -327,16 +378,16 @@ export class GameScene {
     this.fx.update(dt);
 
     // ---- HUD ----
-    const me = s.p.find(r => r[0] === this.youId);
-    if (me) {
-      this.self.hp = me[4]; this.self.mhp = me[5];
-      this.self.ammo = me[9]; this.self.ammoT = me[11] / 100;
-      this.self.chg = me[8] / 100; this.self.cubes = me[7];
+    if (meRow) {
+      this.self.hp = meRow[4]; this.self.mhp = meRow[5];
+      this.self.ammo = meRow[9]; this.self.ammoT = meRow[11] / 100;
+      this.self.chg = meRow[8] / 100; this.self.cubes = meRow[7];
     }
     this.hud.setSelf(this.self.hp, this.self.mhp, this.self.ammo, this.self.ammoT,
-      this.cfg.reload, this.self.cubes, this.self.chg);
-    this.hud.joystick(c.mobile && c.joyId !== null
-      ? { x: c.joyOX - 70, y: c.joyOY - 70, dx: c.joyDX, dy: c.joyDY } : null);
+      this.myF.reload || 1.5, this.self.cubes, this.self.chg, this.myF.ammo || 3);
+    this.hud.joystick(c.moveJoyState());
+    this.hud.aimKnob('attack', c.btnJoyState('attack'));
+    this.hud.aimKnob('super', c.btnJoyState('super'));
 
     if (this.dead && !this.endShown && !this._specBannerDone) {
       this._specBannerDone = true;
@@ -344,8 +395,87 @@ export class GameScene {
     }
   }
 
-  /** États interpolés pour le renderer. */
-  buildStates(cur) {
+  /** Consomme les pulses TIR / SUPER des joysticks façon BrawlStars. */
+  consumePulses(c) {
+    for (const p of c.takePulses()) {
+      if (this.dead) break;
+      const A = this.myF.attack, S = this.myF.super;
+      if (p.kind === 'attack') {
+        let ang = p.ang, ad = p.dist;
+        if (ang === null) {
+          const t = this.autoTarget();
+          if (t) {
+            ang = t.aim;
+            this.lastAimTarget = t;
+            ad = A.kind === 'lob' ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / A.range) : ad;
+          } else ang = this.self.ang;
+        } else {
+          const t = this.coneAssist(ang, 0.16);
+          if (t) { ang = t.aim; this.lastAimTarget = t; }
+        }
+        this._firePulse = { left: 3, ang, ad: clamp01(ad ?? 0.55) };
+        this.aimShowT = 0.3;
+      } else {
+        if (this.self.chg < 1) continue;
+        let ang = p.ang, ad = p.dist;
+        if (ang === null) {
+          const t = this.autoTarget();
+          if (t) {
+            ang = t.aim;
+            const rr = S.range || S.dist || 400;
+            ad = (S.kind === 'lob' || S.kind === 'leap')
+              ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / rr) : ad;
+          } else ang = this.self.ang;
+        } else {
+          const t = this.coneAssist(ang, 0.16);
+          if (t) ang = t.aim;
+        }
+        this._superPulse = { ang, ad: clamp01(ad ?? 0.55) };
+        this.aimShowT = 0.3;
+      }
+    }
+  }
+
+  /** Forme de l'indicateur selon le fighter + l'état (attaque ou super). */
+  aimOpts(superMode, dist) {
+    const F = this.myF;
+    const W = superMode ? F.super : F.attack;
+    const kind = W.kind || 'single';
+    switch (kind) {
+      case 'lob':
+        return { shape: 'circle', spread: 0, range: W.range, dist, radius: W.radius || 95 };
+      case 'melee':
+        return { shape: 'arc', spread: (W.arc || 1.3) / 2, range: W.radius || 155, dist: 1 };
+      case 'shotgun':
+      case 'darts':
+        return { shape: 'cone', spread: (W.spread || 0.2) * 1.35, range: W.range, dist };
+      case 'rail':
+        return { shape: 'line', spread: 0.015, range: W.range, dist: 1 };
+      default:
+        return { shape: 'line', spread: Math.max(0.02, (W.spread || 0.05) * 1.6), range: W.range, dist };
+    }
+  }
+
+  updateAimIndicator(c, aim, aimingSuper) {
+    const show = !this.dead && (
+      c.aiming || c.autoFire || (c.mode === 'mouse') || this.aimShowT > 0);
+    if (!show) { this.rend.setAim(false); return; }
+    const superMode = aimingSuper || (c.aiming === 'super');
+    const opts = this.aimOpts(superMode,
+      c.aiming ? c.aimDist : (this.lastAimTarget && this.myF.attack.kind === 'lob'
+        ? clamp01(Math.hypot(this.lastAimTarget.x - this.self.px, this.lastAimTarget.y - this.self.py)
+            / this.myF.attack.range)
+        : c.autoFire ? this._autoAd : 1));
+    this.rend.setAim(true, this.self.px, this.self.py, aim, { ...opts, superMode });
+    if (this.lastAimTarget) this.rend.highlightTarget(this.lastAimTarget.x, this.lastAimTarget.y, superMode);
+  }
+
+  bulletSpeedFallback() {
+    return (this.myF && this.myF.attack && this.myF.attack.speed) || 800;
+  }
+
+  /** États interpolés pour le renderer (+ animation de saut). */
+  buildStates(cur, dt) {
     const prev = this.snaps[this.snaps.length - 2];
     const now = performance.now();
     const span = prev ? Math.max(16, cur.recv - prev.recv) : 66;
@@ -358,32 +488,43 @@ export class GameScene {
         const pr = prev.p.find(r => r[0] === id);
         if (pr) { x = pr[1] + (row[1] - pr[1]) * alpha; y = pr[2] + (row[2] - pr[2]) * alpha; }
       }
-      if (id === this.youId) { x = this.self.px; y = this.self.py; }
+      let leapH = 0;
+      const anim = this.leapAnims.get(id);
+      if (anim) {
+        const p = Math.min(1, anim.t / anim.d);
+        x = anim.x0 + (anim.x1 - anim.x0) * p;
+        y = anim.y0 + (anim.y1 - anim.y0) * p;
+        leapH = Math.sin(Math.PI * p);
+        if (id === this.youId) { this.self.x = x; this.self.y = y; this.self.px = x; this.self.py = y; }
+      }
+      if (id === this.youId && !anim) { x = this.self.px; y = this.self.py; }
       states.push({
         id, x, y, ang: row[3], hp: row[4], mhp: row[5],
-        bush: !!(row[6] & 1), dead: !!(row[6] & 2), chg: row[8] / 100
+        bush: !!(row[6] & 1), dead: !!(row[6] & 2), chg: row[8] / 100,
+        poisoned: !!(row[6] & 16), leapH
       });
     }
     return states;
   }
 
-  /** Auto-visée mobile : cible vivante la plus proche, dégagée, prédictive. */
+  /** Auto-visée : cible vivante la plus proche, dégagée, prédictive. */
   autoTarget() {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return null;
+    const range = (this.myF.attack.range || 600) * 1.08;
     let best = null, bd = Infinity, bestAim = 0;
     for (const row of s.p) {
       const id = row[0];
       if (id === this.youId || (row[6] & 2)) continue;
       const hidden = (row[6] & 1);
       const d = Math.hypot(row[1] - this.self.px, row[2] - this.self.py);
-      if (d > this.cfg.range * 1.08) continue;
+      if (d > range) continue;
       if (hidden && d > this.cfg.bushRevealR) continue;
-      if (!losClear(this.self.px, this.self.py, row[1], row[2])) continue;
+      if (this.myF.attack.kind !== 'lob' && !losClear(this.self.px, this.self.py, row[1], row[2])) continue;
       if (d < bd) {
         bd = d;
         const m = this.meta.get(id) || {};
-        const tof = d / this.cfg.bulletSpeed;
+        const tof = d / (this.myF.attack.speed || 800);
         const px = row[1] + Math.max(-90, Math.min(90, (m.vx || 0) * tof));
         const py = row[2] + Math.max(-90, Math.min(90, (m.vy || 0) * tof));
         bestAim = Math.atan2(py - this.self.py, px - this.self.px);
@@ -393,24 +534,25 @@ export class GameScene {
     return best ? { aim: bestAim, x: best.x, y: best.y } : null;
   }
 
-  /** Assistance PC : aimante la visée vers une cible dans un cône de 14°. */
-  coneAssist(aim) {
+  /** Assistance : aimante la visée vers une cible dans un cône (maxDiff rad). */
+  coneAssist(aim, maxDiff = 0.22) {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return null;
-    let best = null, bestDiff = 0.25;
+    const range = (this.myF.attack.range || 600) * 1.08;
+    let best = null, bestDiff = maxDiff;
     for (const row of s.p) {
       const id = row[0];
       if (id === this.youId || (row[6] & 2)) continue;
       const hidden = (row[6] & 1);
       const d = Math.hypot(row[1] - this.self.px, row[2] - this.self.py);
-      if (d > this.cfg.range * 1.08) continue;
+      if (d > range) continue;
       if (hidden && d > this.cfg.bushRevealR) continue;
       const to = Math.atan2(row[2] - this.self.py, row[1] - this.self.px);
       let diff = Math.atan2(Math.sin(to - aim), Math.cos(to - aim));
       if (Math.abs(diff) < bestDiff && losClear(this.self.px, this.self.py, row[1], row[2])) {
         bestDiff = Math.abs(diff);
         const m = this.meta.get(id) || {};
-        const tof = d / this.cfg.bulletSpeed;
+        const tof = d / (this.myF.attack.speed || 800);
         const px = row[1] + Math.max(-90, Math.min(90, (m.vx || 0) * tof));
         const py = row[2] + Math.max(-90, Math.min(90, (m.vy || 0) * tof));
         best = { aim: Math.atan2(py - this.self.py, px - this.self.px), x: row[1], y: row[2] };
@@ -422,9 +564,38 @@ export class GameScene {
   sendInput() {
     if (!this.active || this.dead) return;
     const c = this.controls;
-    this.net.input(c.move.x, c.move.y, Math.cos(this.self.ang), Math.sin(this.self.ang), c.shoot);
+    // 1) Super demandée : viser puis activer (2 messages, ordre garanti)
+    if (this._superPulse) {
+      const { ang, ad } = this._superPulse;
+      this.net.input(this._mx, this._my, Math.cos(ang), Math.sin(ang), 0, ad);
+      this.net.superReq();
+      this._superPulse = null;
+      return;
+    }
+    // 2) Pulse de tir (visé ou auto) : s=1 pendant ~150 ms
+    if (this._firePulse && this._firePulse.left > 0) {
+      this._firePulse.left--;
+      this.net.input(this._mx, this._my, Math.cos(this._firePulse.ang), Math.sin(this._firePulse.ang),
+        1, this._firePulse.ad);
+      if (this._firePulse.left <= 0) this._firePulse = null;
+      return;
+    }
+    // 3) Flux continu : auto-fire (maintien / Espace) ou mode souris
+    const shooting = c.autoFire || (c.mode === 'mouse' && c.mouseDown);
+    if (shooting && c.mode !== 'mouse') {
+      const t = this.autoTarget();
+      if (t) {
+        this.self.ang = t.aim;
+        this.lastAimTarget = t;
+        this._autoAd = this.myF.attack.kind === 'lob'
+          ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / this.myF.attack.range)
+          : this._autoAd;
+      }
+    }
+    this.net.input(this._mx, this._my, Math.cos(this.self.ang), Math.sin(this.self.ang),
+      shooting, this._autoAd);
   }
 
-  /** Appelé quand le joueur presse TIR (mobile) : bref indicateur de visée. */
+  /** Appelé quand le joueur presse TIR : bref indicateur de visée. */
   flashAim() { this.aimShowT = 0.25; }
 }

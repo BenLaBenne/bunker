@@ -46,6 +46,26 @@ async function main() {
   const meData = await me.json();
   ok('GET /api/me', me.status === 200 && meData.user && meData.user.uname === UNAME);
 
+  // 4b. Route des Trophées : fighters, déblocages, sélection
+  const fRes = await fetch(BASE + '/api/fighters', { headers: { Cookie: cookie } });
+  const fData = await fRes.json();
+  ok('GET /api/fighters (roster de 6)', fRes.status === 200 && fData.fighters.length === 6,
+    `${fData.fighters.map(f => f.name).join(', ')}`);
+  ok('à 0 trophée : RANGER seul débloqué', fData.unlocked.length === 1 && fData.unlocked[0] === 'ranger');
+  ok('fighter sélectionné par défaut', fData.selected === 'ranger');
+  const stats = fData.fighters.map(f => `${f.id}:${f.hp}/${f.speed}/${f.attack.dmg}`);
+  ok('chaque fighter a des stats DIFFÉRENTES', new Set(stats).size === 6);
+  const selLocked = await fetch(BASE + '/api/fighter', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ fighter: 'viper' })
+  });
+  ok('sélection d\'un fighter verrouillé refusée (403)', selLocked.status === 403);
+  const selOk = await fetch(BASE + '/api/fighter', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ fighter: 'ranger' })
+  });
+  ok('sélection du RANGER acceptée', selOk.status === 200 && (await selOk.json()).ok === true);
+
   // 5. WebSocket
   const wsUrl = BASE.replace(/^http/, 'ws') + '/ws';
   const ws = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
@@ -68,6 +88,23 @@ async function main() {
     });
   });
   ok('WS welcome (auth par cookie)', welcome.uname === UNAME);
+  ok('welcome contient le fighter choisi', welcome.fighter === 'ranger');
+
+  // Choix de fighter par WS : verrouillé refusé, valide accepté
+  const waitMsg = (pred, timeout = 5000) => new Promise((resolve, reject) => {
+    const to = setTimeout(() => reject(new Error('waitMsg timeout')), timeout);
+    const h = (raw) => {
+      const m = JSON.parse(raw);
+      if (pred(m)) { clearTimeout(to); ws.off('message', h); resolve(m); }
+    };
+    ws.on('message', h);
+  });
+  ws.send(JSON.stringify({ t: 'fighter', id: 'viper' }));
+  const fErr = await waitMsg(m => m.t === 'fighter_err' || m.t === 'fighter_ok');
+  ok('WS fighter verrouillé → fighter_err', fErr.t === 'fighter_err');
+  ws.send(JSON.stringify({ t: 'fighter', id: 'ranger' }));
+  const fOk = await waitMsg(m => m.t === 'fighter_ok');
+  ok('WS fighter valide → fighter_ok', fOk.fighter === 'ranger');
 
   // 6. File d'attente → lobby → match
   ws.on('message', (raw) => {
@@ -88,6 +125,11 @@ async function main() {
   ok('carte Bunker (murs + buissons + caisses)', matchMsg.map.walls.length > 30 &&
     matchMsg.map.bushes.length >= 12 && matchMsg.map.crates.length >= 10,
     `${matchMsg.map.walls.length} murs, ${matchMsg.map.bushes.length} buissons, ${matchMsg.map.crates.length} caisses`);
+  ok('payload : stats des 6 fighters', Array.isArray(matchMsg.fighters) && matchMsg.fighters.length === 6);
+  ok('roster : chaque unité a un fighter', matchMsg.roster.every(r => typeof r.fighter === 'string' && r.fighter));
+  ok('bots avec fighters variés', new Set(matchMsg.roster.map(r => r.fighter)).size >= 2,
+    [...new Set(matchMsg.roster.map(r => r.fighter))].join(', '));
+  ok('mon fighter est respecté', matchMsg.you.fighter === 'ranger');
   ok('mes couleurs + spawn reçus', typeof matchMsg.you.id === 'number' && typeof matchMsg.you.spawn === 'number');
 
   // 7. Jouer : se diriger vers le centre et tirer
@@ -136,6 +178,8 @@ async function main() {
   const me2Data = await me2.json();
   ok('stats mises à jour en BDD', me2Data.user.matches >= 1,
     `matchs=${me2Data.user.matches} kills=${me2Data.user.kills} trophées=${me2Data.user.trophies}`);
+  ok('trophées >= 0 (plancher respecté)', me2Data.user.trophies >= 0,
+    `trophées=${me2Data.user.trophies}`);
 
   ws.send(JSON.stringify({ t: 'leave' }));
   await sleep(300);

@@ -110,6 +110,18 @@ export class FX {
     if (isMe) this.shake(3);
   }
 
+  /** Coup de mêlée (TANK) : arc de particules devant le joueur. */
+  onMelee(x, y, ang, r, isMe) {
+    for (let i = 0; i < 10; i++) {
+      const a = ang + (Math.random() - 0.5) * 1.2;
+      const d = r * (0.45 + Math.random() * 0.5);
+      this.spawnParticle(x + Math.cos(a) * d, y + Math.sin(a) * d,
+        Math.cos(a) * 140, Math.sin(a) * 140, 0.22, 0xffcf7a, 7, 0.85);
+    }
+    this.ring(x + Math.cos(ang) * r * 0.6, y + Math.sin(ang) * r * 0.6, r * 0.9, 0xff9d2e, 0.22);
+    if (isMe) this.shake(4);
+  }
+
   onHit(x, y, isMeVictim) {
     this.burst(x, y, 5, isMeVictim ? 0xff5252 : 0xffd23e, 190, 6, 0.3);
     this.ring(x, y, isMeVictim ? 70 : 50, isMeVictim ? 0xff5252 : 0xffb75e, 0.25);

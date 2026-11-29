@@ -1,4 +1,5 @@
 // src/main.js — Boot : Pixi, écrans, réseau, scène de jeu. Point d'entrée unique.
+// Route des Trophées + sélection du fighter avant le départ de la partie.
 import { api } from './api.js';
 import { Net } from './net.js';
 import { Menu } from './ui/Menu.js';
@@ -19,7 +20,11 @@ async function boot() {
     JSON.parse(localStorage.getItem('bunker_settings') || '{}')
   );
   const isTouch = ('ontouchstart' in window) && window.matchMedia('(pointer: coarse)').matches;
-  const mobileMode = settings.controls === 'mobile' || (settings.controls === 'auto' && isTouch);
+  // 'auto' → joysticks BrawlStars partout (PC inclus) · 'pc' → souris + clavier
+  const resolveMode = (val) => {
+    const v = val === 'mobile' ? 'joystick' : (val || 'auto');
+    return v === 'pc' ? 'mouse' : 'joystick';
+  };
 
   // ---- Pixi ----
   const app = new PIXI.Application();
@@ -39,18 +44,35 @@ async function boot() {
   renderer.resize(window.innerWidth, window.innerHeight);
 
   const controls = new Controls();
-  controls.setMobile(mobileMode);
+  controls.setMode(resolveMode(settings.controls), isTouch);
   controls.bind(app.canvas);
   sfx.enabled = settings.sound !== false;
 
   const net = new Net();
   const hud = new HUD($('hud'), {
-    onFire: (down) => { controls.fireButton(down); if (down) scene.flashAim(); },
-    onSuper: () => controls.superButton(),
     onQuit: () => leaveMatch(),
     onContinue: () => finishMatch()
   });
+  hud.attachControls(controls);
   const scene = new GameScene(app, renderer, fx, hud, controls, net, settings);
+
+  let user = null;
+  let fightersData = null;          // route des Trophées (fighters + déblocages)
+  let queued = false;
+  let matchActive = false;
+
+  function applyMode() {
+    controls.setMode(resolveMode(settings.controls), isTouch);
+  }
+
+  async function refreshFighters() {
+    try {
+      fightersData = await api.fighters();
+      menu.setFighters(fightersData);
+      return fightersData;
+    } catch { return null; }
+  }
+
   const menu = new Menu({
     onSubmit: async (mode, uname, pword) => {
       const data = mode === 'login' ? await api.login(uname, pword) : await api.register(uname, pword);
@@ -61,33 +83,40 @@ async function boot() {
         Object.assign(settings, user.settings);
         menu.applySettings(settings);
         sfx.enabled = settings.sound !== false;
-        const m = settings.controls === 'mobile' || (settings.controls === 'auto' && isTouch);
-        controls.setMobile(m);
-        hud.setMobile(m);
+        applyMode();
         applyQuality();
       }
+      refreshFighters();
       menu.toast(`Bienvenue ${user.uname} !`);
     },
     onPlay: () => startQueue(),
-    onLogout: async () => { await api.logout().catch(() => {}); user = null; menu.showAuth(); },
+    onTrophies: async () => {
+      await refreshFighters();
+      menu.renderTrophies();
+      menu.showTrophies();
+    },
+    onFighterPick: (id) => {
+      api.selectFighter(id).catch(() => {});
+      if (net.open) net.setFighter(id);
+      menu.toast('Fighter sélectionné : ' + id.toUpperCase());
+    },
+    onLogout: async () => {
+      await api.logout().catch(() => {});
+      user = null; fightersData = null;
+      menu.showAuth();
+    },
     onCancelQueue: () => { net.leave(); menu.showMain(); },
     onSettings: (s) => {
       Object.assign(settings, s);
       localStorage.setItem('bunker_settings', JSON.stringify(s));
       sfx.enabled = s.sound !== false;
-      const m = s.controls === 'mobile' || (s.controls === 'auto' && isTouch);
-      controls.setMobile(m);
-      hud.setMobile(m);
+      applyMode();
       applyQuality();
       api.saveSettings(s).catch(() => {});
       menu.toast('Paramètres enregistrés');
     }
   });
   menu.applySettings(settings);
-
-  let user = null;
-  let queued = false;
-  let matchActive = false;
 
   function applyQuality() {
     const q = settings.quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
@@ -109,6 +138,11 @@ async function boot() {
 
   // ---- Réseau ----
   net.onMsg('lobby', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
+  net.onMsg('fighter_ok', (m) => { /* confirmation serveur du fighter choisi */ });
+  net.onMsg('fighter_err', () => {
+    menu.toast('Fighter verrouillé — gagne des trophées pour le débloquer !');
+    if (fightersData && user) { net.setFighter(user.fighter || 'ranger'); }
+  });
   net.onMsg('match', (m) => {
     queued = false;
     matchActive = true;
@@ -148,11 +182,11 @@ async function boot() {
   }
 
   async function startQueue() {
-    menu.showQueue(0, 1);
+    menu.showQueue(0, 1);           // sélection du fighter AVANT le départ
     await ensureConnected();
     if (!net.open) { menu.showMain(); return; }
     queued = true;
-    net.queue();
+    net.queue(menu.selectedFighter);
   }
 
   function leaveMatch() {
@@ -160,15 +194,29 @@ async function boot() {
     finishMatch();
   }
 
-  function finishMatch() {
+  async function finishMatch() {
     scene.stop();
     hud.hideEnd();
     hud.hide();
     matchActive = false;
     $('screen-main').hidden = false;
     menu.showMain();
-    api.me().then(({ user: u }) => { user = u; menu.setUser(u); }).catch(() => {});
+    try {
+      const { user: u } = await api.me();
+      user = u;
+      menu.setUser(u);
+    } catch {}
+    const prev = fightersData ? fightersData.unlocked : null;
+    const data = await refreshFighters();
+    // Annonce des nouveaux fighters débloqués pendant le match
+    if (data && prev && data.unlocked.length > prev.length) {
+      const news = data.fighters.filter(f => data.unlocked.includes(f.id) && !prev.includes(f.id));
+      if (news.length) menu.toast('NOUVEAU FIGHTER DÉBLOQUÉ : ' + news.map(f => f.name).join(' · '), 4200);
+    }
   }
+
+  // Nouveau fighter débloqué (fin de match, depuis la scène)
+  scene.onUnlocked = () => {};
 
   // ---- Boot auth ----
   try {
@@ -176,12 +224,11 @@ async function boot() {
     user = u;
     menu.setUser(u);
     menu.showMain();
+    refreshFighters();
     if (u.settings && Object.keys(u.settings).length) {
       Object.assign(settings, u.settings);
       menu.applySettings(settings);
-      const m = settings.controls === 'mobile' || (settings.controls === 'auto' && isTouch);
-      controls.setMobile(m);
-      hud.setMobile(m);
+      applyMode();
       applyQuality();
     }
   } catch {

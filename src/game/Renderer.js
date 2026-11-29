@@ -1,5 +1,6 @@
 // src/game/Renderer.js — Rendu Pixi du monde : sol pré-cuit (1 texture), murs
 // vectoriels, buissons au-dessus des unités, sprites groupés par calque.
+// Chaque fighter a son arme, son corps à l'échelle et ses projectiles.
 // Optimisé mobile : aucun filtre, peu de draw calls, textures générées une fois.
 export class Renderer {
   constructor(app, tex) {
@@ -33,6 +34,7 @@ export class Renderer {
     this.layers.aim.addChild(this.aimG);
     this.wallCount = 0;
     this.t = 0;
+    this.fighterOf = () => null;
   }
 
   // ---------- Construction de la carte ----------
@@ -116,11 +118,17 @@ export class Renderer {
     this.zoneG.clear();
   }
 
-  setRoster(roster, colors, youId) {
+  /** fightersById : Map id → fighter (stats + couleur d'accent). */
+  setRoster(roster, colors, youId, fightersById) {
+    this.fighterOf = (id) => {
+      const r = roster.find(x => x.id === id);
+      return r && fightersById ? fightersById.get(r.fighter) : null;
+    };
     for (const [, v] of this.unitViews) v.container.destroy();
     this.unitViews.clear();
     this.youId = youId;
     for (const r of roster) {
+      const F = fightersById ? fightersById.get(r.fighter) : null;
       const c = new PIXI.Container();
       const shadow = new PIXI.Sprite(this.tex.shadow);
       shadow.anchor.set(0.5); shadow.position.set(0, 18); shadow.scale.set(1.1);
@@ -128,12 +136,14 @@ export class Renderer {
       body.anchor.set(0.5); body.tint = colors[r.color % colors.length];
       const nose = new PIXI.Sprite(this.tex.nose);
       nose.anchor.set(0, 0.5);
-      const gun = new PIXI.Sprite(this.tex.gun);
+      const gun = new PIXI.Sprite(this.tex['gun_' + (F ? F.id : 'ranger')] || this.tex.gun_ranger);
       gun.anchor.set(0, 0.5);
       const flash = new PIXI.Sprite(this.tex.flash);
       flash.anchor.set(0.5); flash.alpha = 0; flash.tint = 0xffffff;
       const ready = new PIXI.Sprite(this.tex.ring);
       ready.anchor.set(0.5); ready.alpha = 0; ready.tint = 0xffd23e; ready.scale.set(0.7);
+      const pois = new PIXI.Sprite(this.tex.poison);
+      pois.anchor.set(0.5); pois.position.set(0, -54); pois.alpha = 0; pois.scale.set(0.8);
       const base = new PIXI.Sprite(this.tex.ring);
       base.anchor.set(0.5); base.scale.set(0.9); base.visible = r.id === youId;
       base.tint = colors[r.color % colors.length]; base.alpha = 0.3;
@@ -145,10 +155,13 @@ export class Renderer {
       name.anchor.set(0.5); name.y = -42; name.resolution = 2;
       const hp = new PIXI.Graphics();
       hp.y = -30;
-      c.addChild(shadow, base, body, gun, nose, flash, ready, hp, name);
+      const scale = F ? F.scale : 1;
+      body.scale.set(scale);
+      c.addChild(shadow, base, body, gun, nose, flash, ready, pois, hp, name);
       this.layers.units.addChild(c);
-      this.unitViews.set(r.id, { container: c, body, gun, nose, flash, ready, hp, name,
-        shadow, id: r.id, bot: r.bot, color: colors[r.color % colors.length], flashT: 0, x: -100, y: -100 });
+      this.unitViews.set(r.id, { container: c, body, gun, nose, flash, ready, pois, hp, name,
+        shadow, id: r.id, bot: r.bot, color: colors[r.color % colors.length], fighter: F,
+        flashT: 0, x: -100, y: -100 });
     }
   }
 
@@ -203,8 +216,12 @@ export class Renderer {
       if (!v) continue;
       v.container.visible = !st.dead;
       if (st.dead) continue;
+      // hauteur de saut (super TANK) : le corps s'élève, l'ombre reste au sol
+      const lift = (st.leapH || 0) * 80;
       v.x = st.x; v.y = st.y;
-      v.container.position.set(st.x, st.y);
+      v.container.position.set(st.x, st.y - lift);
+      v.shadow.position.set(0, 18 + lift);
+      v.shadow.scale.set(1.1 - (st.leapH || 0) * 0.45);
       v.gun.rotation = st.ang;
       v.nose.rotation = st.ang;
       v.nose.position.set(Math.cos(st.ang) * 14, Math.sin(st.ang) * 14);
@@ -223,6 +240,8 @@ export class Renderer {
       if (st.flash) v.flashT = 0.09;
       v.flashT = Math.max(0, v.flashT - dt);
       v.flash.alpha = v.flashT > 0 ? 0.85 : 0;
+      // poison : bulle verte
+      v.pois.alpha = st.poisoned ? 0.75 + 0.25 * Math.sin(this.t * 8) : 0;
       // super prête : anneau pulsant
       v.ready.alpha = st.chg >= 1 ? 0.5 + 0.4 * Math.sin(this.t * 6) : 0;
       v.ready.scale.set(0.66 + 0.06 * Math.sin(this.t * 6));
@@ -247,15 +266,19 @@ export class Renderer {
     for (const b of list) {
       let s = this.bulletSprites.get(b.id);
       if (!s) {
-        s = new PIXI.Sprite(b.kind === 1 ? this.tex.super : this.tex.bullet);
-        s.anchor.set(0.5);
+        const kind = b.kind | 0;
+        s = new PIXI.Sprite(kind === 1 ? this.tex.bullet_lob
+          : kind === 2 ? this.tex.bullet_rail
+          : kind === 3 ? this.tex.bullet_dart
+          : this.tex.bullet);
+        s.anchor.set(kind === 2 ? 0 : 0.5, 0.5);   // rail : s'étend vers l'avant
         this.layers.bullets.addChild(s);
         this.bulletSprites.set(b.id, s);
       }
       s.visible = true;
       s.position.set(b.x, b.y);
       s.rotation = b.ang;
-      s.scale.set(b.kind === 1 ? 1.3 : 0.9);
+      s.scale.set((b.kind | 0) === 2 ? 1.15 : (b.kind | 0) === 1 ? 1.0 : 0.9);
     }
     // nettoyage des balles disparues
     for (const [id, s] of this.bulletSprites) {
@@ -265,27 +288,63 @@ export class Renderer {
 
   pulseZone(dt) { this.zoneG.alpha = 0.72 + 0.28 * Math.sin(this.t * 3.2); }
 
-  /** Cône de visée du joueur (très visible, façon BrawlStars). */
-  setAim(show, sx, sy, ang, spread, range) {
+  /**
+   * Indicateur de visée façon BrawlStars — forme selon le type d'attaque :
+   * 'line' (tir simple / sniper), 'cone' (fusil à pompe / dards / barrage),
+   * 'circle' (grenade lobée : cercle au point d'impact), 'arc' (mêlée).
+   * superMode : couleur violette pour la super.
+   */
+  setAim(show, sx, sy, ang, opts = {}) {
     this.aimG.clear();
     if (!show) return;
+    const { shape = 'cone', spread = 0.2, range = 560, dist = 1, radius = 90 } = opts;
+    const color = opts.superMode ? 0xc46bff : 0xffd23e;
+    const far = Math.max(60, range * Math.min(1.06, Math.max(0.2, dist)));
+
+    if (shape === 'circle') {
+      // Grenade : point d'impact + trajectoire pointillée
+      const tx = sx + Math.cos(ang) * far, ty = sy + Math.sin(ang) * far;
+      for (let d = 60; d < far; d += 46) {
+        const px = sx + Math.cos(ang) * d, py = sy + Math.sin(ang) * d;
+        this.aimG.circle(px, py, 4).fill({ color, alpha: 0.5 });
+      }
+      this.aimG.circle(tx, ty, radius).fill({ color, alpha: 0.14 });
+      this.aimG.circle(tx, ty, radius).stroke({ width: 3, color, alpha: 0.85 });
+      this.aimG.circle(tx, ty, 6).fill({ color, alpha: 0.9 });
+      return;
+    }
+    if (shape === 'arc') {
+      // Mêlée : secteur de choc
+      const a0 = ang - spread, a1 = ang + spread;
+      this.aimG.moveTo(sx, sy)
+        .arc(sx, sy, range, a0, a1).closePath()
+        .fill({ color, alpha: 0.16 });
+      this.aimG.moveTo(sx + Math.cos(a0) * range * 0.2, sy + Math.sin(a0) * range * 0.2)
+        .lineTo(sx + Math.cos(a0) * range, sy + Math.sin(a0) * range)
+        .stroke({ width: 3, color, alpha: 0.6 });
+      this.aimG.moveTo(sx + Math.cos(a1) * range * 0.2, sy + Math.sin(a1) * range * 0.2)
+        .lineTo(sx + Math.cos(a1) * range, sy + Math.sin(a1) * range)
+        .stroke({ width: 3, color, alpha: 0.6 });
+      this.aimG.arc(sx, sy, range, a0, a1).stroke({ width: 3, color, alpha: 0.7 });
+      return;
+    }
+    // cone / line : triangle de dispersion
     const a0 = ang - spread, a1 = ang + spread;
-    const far = range;
     const x1 = sx + Math.cos(a0) * far, y1 = sy + Math.sin(a0) * far;
     const x2 = sx + Math.cos(a1) * far, y2 = sy + Math.sin(a1) * far;
-    const mx = sx + Math.cos(ang) * far * 1.12, my = sy + Math.sin(ang) * far * 1.12;
+    const mx = sx + Math.cos(ang) * far * 1.06, my = sy + Math.sin(ang) * far * 1.06;
     this.aimG.moveTo(sx, sy).lineTo(x1, y1).lineTo(mx, my).lineTo(x2, y2).closePath()
-      .fill({ color: 0xffd23e, alpha: 0.10 });
-    this.aimG.moveTo(sx, sy).lineTo(x1, y1).stroke({ width: 2.5, color: 0xffd23e, alpha: 0.45 });
-    this.aimG.moveTo(sx, sy).lineTo(x2, y2).stroke({ width: 2.5, color: 0xffd23e, alpha: 0.45 });
+      .fill({ color, alpha: 0.11 });
+    this.aimG.moveTo(sx, sy).lineTo(x1, y1).stroke({ width: 2.5, color, alpha: 0.45 });
+    this.aimG.moveTo(sx, sy).lineTo(x2, y2).stroke({ width: 2.5, color, alpha: 0.45 });
     // réticule au bout
     this.aimG.circle(sx + Math.cos(ang) * far, sy + Math.sin(ang) * far, 9)
-      .stroke({ width: 3, color: 0xffd23e, alpha: 0.8 });
+      .stroke({ width: 3, color, alpha: 0.8 });
   }
 
   /** Visée auto-aide : cerclage de la cible acquise. */
-  highlightTarget(x, y) {
-    this.aimG.circle(x, y, 34).stroke({ width: 4, color: 0xff5a3c, alpha: 0.9 });
+  highlightTarget(x, y, superMode) {
+    this.aimG.circle(x, y, 34).stroke({ width: 4, color: superMode ? 0xc46bff : 0xff5a3c, alpha: 0.9 });
   }
 
   update(dt, camTarget) {
@@ -311,10 +370,9 @@ export class Renderer {
 
   screenToWorld(px, py) {
     const w = this.app.renderer.screen.width, h = this.app.renderer.screen.height;
-    const shx = 0, shy = 0;
     return {
-      x: (px - w / 2 - shx) / this.zoom + this.camX,
-      y: (py - h / 2 - shy) / this.zoom + this.camY
+      x: (px - w / 2) / this.zoom + this.camX,
+      y: (py - h / 2) / this.zoom + this.camY
     };
   }
 

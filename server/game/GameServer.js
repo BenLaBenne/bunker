@@ -1,11 +1,13 @@
 // server/game/GameServer.js — Matchmaking + relais WebSocket : file d'attente,
 // compte à rebours, remplissage par des bots, diffusion des snapshots 15 Hz,
-// réception des entrées 20 Hz, sauvegarde des résultats en BDD.
+// réception des entrées 20 Hz, choix du fighter avant le départ, sauvegarde des
+// résultats et des trophées en BDD.
 import { WebSocketServer } from 'ws';
 import { db } from '../db/index.js';
 import { getUserByToken } from '../auth.js';
 import { Match } from './Match.js';
 import { CFG, UNIT_COLORS, BOT_NAMES } from './const.js';
+import { FIGHTERS, fighterById, unlockedIds } from './fighters.js';
 import { walls, bushes, crates as mapCrates, spawns } from './map.js';
 
 const TICK_MS = Math.round(1000 / CFG.TICK_HZ);
@@ -50,16 +52,34 @@ export function startGameServer(httpServer) {
           const token = String(msg.token || cookieToken || '');
           getUserByToken(token).then(user => {
             if (!user) { ws.send(JSON.stringify({ t: 'auth_err' })); ws.close(); return; }
-            ws.player = { userId: user.id, uname: user.uname };
-            ws.send(JSON.stringify({ t: 'welcome', uname: user.uname, trophies: user.trophies || 0 }));
+            const tr = user.trophies || 0;
+            ws.player = {
+              userId: user.id, uname: user.uname, trophies: tr,
+              fighter: validFighter(user.fighter, tr)
+            };
+            ws.send(JSON.stringify({ t: 'welcome', uname: user.uname, trophies: tr,
+              fighter: ws.player.fighter }));
             if (lobby.includes(ws)) ws.send(JSON.stringify({ t: 'queued', cd: lobbyCd, n: lobby.length }));
           }).catch(() => ws.close());
           break;
         }
+        case 'fighter': {
+          // Changement de fighter avant le départ de la partie
+          if (!ws.player) return;
+          const id = validFighter(String(msg.id || ''), ws.player.trophies);
+          if (!id) { ws.send(JSON.stringify({ t: 'fighter_err', error: 'LOCKED' })); return; }
+          ws.player.fighter = id;
+          ws.send(JSON.stringify({ t: 'fighter_ok', fighter: id }));
+          break;
+        }
         case 'queue': {
           if (!ws.player) return;
+          if (msg.fighter) {
+            const id = validFighter(String(msg.fighter), ws.player.trophies);
+            if (id) ws.player.fighter = id;
+          }
           if (!lobby.includes(ws)) lobby.push(ws);
-          ws.send(JSON.stringify({ t: 'queued', cd: lobbyCd, n: lobby.length }));
+          ws.send(JSON.stringify({ t: 'queued', cd: lobbyCd, n: lobby.length, fighter: ws.player.fighter }));
           maybeLobby();
           break;
         }
@@ -75,6 +95,7 @@ export function startGameServer(httpServer) {
           u.in.mx = clampN(msg.mx); u.in.my = clampN(msg.my);
           u.in.ax = clampN(msg.ax); u.in.ay = clampN(msg.ay);
           if (u.in.ax === 0 && u.in.ay === 0) { u.in.ax = 1; }
+          u.in.ad = clampAd(msg.ad);
           u.in.s = msg.s ? 1 : 0;
           break;
         }
@@ -89,6 +110,13 @@ export function startGameServer(httpServer) {
   });
 
   const clampN = v => { const n = Number(v); return isFinite(n) ? Math.max(-1.5, Math.min(1.5, n)) : 0; };
+  const clampAd = v => { const n = Number(v); return isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.55; };
+
+  /** fighter valide ET débloqué pour ce total de trophées (sinon null → refus). */
+  function validFighter(id, trophies) {
+    const f = FIGHTERS.find(x => x.id === id);
+    return (f && trophies >= f.trophies) ? f.id : null;
+  }
 
   // ---------- File d'attente ----------
   function maybeLobby() {
@@ -113,13 +141,15 @@ export function startGameServer(httpServer) {
   function startMatch() {
     matchId++;
     const humans = lobby.map(c => ({
-      userId: c.player.userId, uname: c.player.uname, human: c, isBot: false
+      userId: c.player.userId, uname: c.player.uname, human: c, isBot: false,
+      fighter: c.player.fighter || 'ranger'
     }));
     lobby = [];
     match = new Match(matchId, humans);
     console.log(`[game] Match #${matchId} — ${humans.length} humain(s) + ${match.units.length - humans.length} bots`);
 
-    const roster = match.units.map(u => ({ id: u.id, uname: u.uname, bot: u.isBot, color: u.colorIdx }));
+    const roster = match.units.map(u => ({ id: u.id, uname: u.uname, bot: u.isBot,
+      color: u.colorIdx, fighter: u.fighter }));
     // Noms uniques pour les bots (les humains gardent leur pseudo)
     const used = new Set(humans.map(h => h.uname));
     let ni = 0;
@@ -142,14 +172,12 @@ export function startGameServer(httpServer) {
         crates: match.crates.map(c => ({ id: c.id, x: c.x, y: c.y })),
         spawns
       },
+      fighters: FIGHTERS,                     // stats complètes : source unique serveur
       cfg: {
-        speed: CFG.SPEED, unitR: CFG.UNIT_R, hp: CFG.HP,
-        bulletSpeed: CFG.BULLET_SPEED, bulletR: CFG.BULLET_R, range: CFG.RANGE,
-        cooldown: CFG.COOLDOWN, ammo: CFG.AMMO, reload: CFG.RELOAD_S,
-        pellets: CFG.PELLETS, spread: CFG.SPREAD, pelletDmg: CFG.PELLET_DMG,
-        superDmg: CFG.SUPER_DMG, superR: CFG.SUPER_R, superSpeed: CFG.SUPER_SPEED,
-        zoneStartS: CFG.ZONE_START_S, bushRevealR: CFG.BUSH_REVEAL_R,
-        cubeHp: CFG.CUBE_HP, cubeDmgPct: CFG.CUBE_DMG_PCT, hitR: CFG.HIT_R
+        unitR: CFG.UNIT_R, hitR: CFG.HIT_R,
+        bushRevealR: CFG.BUSH_REVEAL_R,
+        zoneStartS: CFG.ZONE_START_S,
+        cubeHp: CFG.CUBE_HP, cubeDmgPct: CFG.CUBE_DMG_PCT
       },
       roster,
       colors: UNIT_COLORS
@@ -157,7 +185,8 @@ export function startGameServer(httpServer) {
     let mi = 0;
     for (const u of match.units) {
       if (!u.human) continue;
-      u.human.send(JSON.stringify({ ...payload, you: { id: u.id, spawn: mi, color: u.colorIdx } }));
+      u.human.send(JSON.stringify({ ...payload, you: { id: u.id, spawn: mi, color: u.colorIdx,
+        fighter: u.fighter } }));
       mi++;
     }
 
@@ -201,12 +230,15 @@ export function startGameServer(httpServer) {
       perConn.set(u.human, gains);
       try {
         const win = u.rank === 1 ? 1 : 0;
+        // Trophées plancher à 0 (jamais négatif)
         await db.query(
           `UPDATE users SET wins = wins + ?, kills = kills + ?, deaths = deaths + ?,
-           matches = matches + 1, xp = xp + ?, coins = coins + ?, trophies = trophies + ?,
+           matches = matches + 1, xp = xp + ?, coins = coins + ?,
+           trophies = CASE WHEN trophies + ? < 0 THEN 0 ELSE trophies + ? END,
            level = 1 + ((xp + ?) / 300)
            WHERE id = ?`,
-          [win, u.kills, u.dead ? 1 : 0, gains.xp, gains.coins, gains.trophies, gains.xp, u.userId]);
+          [win, u.kills, u.dead ? 1 : 0, gains.xp, gains.coins,
+           gains.trophies, gains.trophies, gains.xp, u.userId]);
         if (mid) {
           await db.query(
             `INSERT INTO match_players (match_id, user_id, uname, is_bot, kills, deaths, damage, cubes, rank, survived_s, won)
@@ -216,11 +248,19 @@ export function startGameServer(httpServer) {
         }
       } catch (err) { console.error('[game] persist error', err); }
     }
+    // Nouveau total de trophées → nouveaux fighters débloqués ?
     for (const u of m.units) {
       if (!u.human || u.human.readyState !== 1) continue;
       const me = ranking.find(r => r.id === u.id) || {};
+      let newTrophies = null;
+      try {
+        const rows = await db.query('SELECT trophies FROM users WHERE id = ?', [u.userId]);
+        newTrophies = rows[0] ? rows[0].trophies : null;
+      } catch {}
       u.human.send(JSON.stringify({
-        t: 'end', results: ranking, you: { id: u.id, gains: perConn.get(u.human) || null, ...me }
+        t: 'end', results: ranking,
+        you: { id: u.id, gains: perConn.get(u.human) || null, trophies: newTrophies,
+          unlocked: newTrophies === null ? [] : unlockedIds(newTrophies), ...me }
       }));
     }
     match = null;

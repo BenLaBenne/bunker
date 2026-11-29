@@ -78,6 +78,8 @@ export async function migrateColumns(db) {
   await add('match_players', 'rank', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
   await add('users', 'season_trophies', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
   await add('users', 'matches', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
+  // Route des Trophées : fighter sélectionné (persisté entre les sessions)
+  await add('users', 'fighter', "TEXT DEFAULT 'ranger'", "TEXT DEFAULT 'ranger'");
 }
 
 /** Sauvegarde complète au boot. */

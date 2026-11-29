@@ -1,5 +1,6 @@
 // src/ui/HUD.js — Interface de jeu en DOM (au-dessus du canvas) : barre de vie,
 // munitions, cubes, super, compte à rebours zone, kill feed, bannières, écran de fin.
+// Boutons TIR / SUPER = joysticks façon BrawlStars (knob qui suit le doigt/souris).
 export class HUD {
   constructor(root, cb) {
     this.cb = cb;
@@ -12,14 +13,15 @@ export class HUD {
       <div id="killfeed"></div>
       <div id="hud-bottom">
         <div id="self-bar">
+          <div id="fighter-chip"><i id="fighter-dot"></i><b id="fighter-name">—</b></div>
           <div id="hp-wrap"><div id="hp-fill"></div><span id="hp-text">3600</span></div>
           <div id="ammo-pips"></div>
           <div id="cubes-chip"><b id="cube-n">0</b><span>CUBES</span></div>
         </div>
       </div>
-      <div id="pc-hint">ZQSD déplacer · souris viser · clic tirer · <b>E</b> SUPER</div>
-      <button id="super-btn"><i id="super-fill"></i><span>SUPER</span></button>
-      <button id="fire-btn"><span>TIR</span></button>
+      <div id="pc-hint"></div>
+      <button id="super-btn"><i id="super-fill"></i><span>SUPER</span><i id="super-knob"></i></button>
+      <button id="fire-btn"><span>TIR</span><i id="fire-knob"></i></button>
       <div id="joy-base"><div id="joy-knob"></div></div>
       <div id="banner"><b id="banner-txt"></b><span id="banner-sub"></span></div>
       <div id="spec-bar" hidden>Spectateur : <b id="spec-name">—</b>
@@ -29,6 +31,7 @@ export class HUD {
           <b id="end-title">VICTOIRE</b>
           <div id="end-rank"></div>
           <div id="end-gains"></div>
+          <div id="end-unlock" hidden></div>
           <ol id="end-list"></ol>
           <button id="btn-continue">CONTINUER</button>
         </div>
@@ -40,35 +43,48 @@ export class HUD {
       aliveN: $('alive-n'), zoneTxt: $('zone-txt'), zoneLbl: $('zone-lbl'),
       hpFill: $('hp-fill'), hpText: $('hp-text'), ammo: $('ammo-pips'),
       cubeN: $('cube-n'), superBtn: $('super-btn'), superFill: $('super-fill'),
-      fireBtn: $('fire-btn'), joyBase: $('joy-base'), joyKnob: $('joy-knob'),
+      fireBtn: $('fire-btn'), fireKnob: $('fire-knob'), superKnob: $('super-knob'),
+      joyBase: $('joy-base'), joyKnob: $('joy-knob'),
+      fighterName: $('fighter-name'), fighterDot: $('fighter-dot'),
       banner: $('banner'), bannerTxt: $('banner-txt'), bannerSub: $('banner-sub'),
       killfeed: $('killfeed'), specBar: $('spec-bar'), specName: $('spec-name'),
       endScreen: $('end-screen'), endTitle: $('end-title'), endRank: $('end-rank'),
-      endGains: $('end-gains'), endList: $('end-list'), quitBtn: $('btn-quit-match'),
-      contBtn: $('btn-continue'), mobileHint: $('mobile-hint')
+      endGains: $('end-gains'), endUnlock: $('end-unlock'), endList: $('end-list'),
+      quitBtn: $('btn-quit-match'), contBtn: $('btn-continue'),
+      mobileHint: $('mobile-hint'), pcHint: $('pc-hint')
     };
     this.bannerT = 0;
     this._bannerTimer = null;
     this._feedTimers = [];
+    this._ammoN = 0;
+    this._ammoV = '';
+    this._fighterId = '';
 
-    // Boutons tactiles
-    const bindHold = (el, down, up) => {
-      el.addEventListener('touchstart', (e) => { e.preventDefault(); down(); }, { passive: false });
-      el.addEventListener('touchend', (e) => { e.preventDefault(); if (up) up(); }, { passive: false });
-      el.addEventListener('touchcancel', () => up && up());
-      el.addEventListener('mousedown', (e) => { e.preventDefault(); down(); });
-      el.addEventListener('mouseup', () => up && up());
-      el.addEventListener('mouseleave', () => up && up());
-    };
-    bindHold(this.el.fireBtn, () => cb.onFire(true), () => cb.onFire(false));
-    bindHold(this.el.superBtn, () => cb.onSuper(), () => {});
+    // Boutons tactiles/souris : la logique joystick est gérée par Controls.attachButton
     this.el.quitBtn.addEventListener('click', () => cb.onQuit());
     this.el.contBtn.addEventListener('click', () => cb.onContinue());
+  }
+
+  /** Connecte les boutons TIR / SUPER au système de joysticks. */
+  attachControls(controls) {
+    controls.attachButton(this.el.fireBtn, 'attack');
+    controls.attachButton(this.el.superBtn, 'super');
   }
 
   show() { this.root.hidden = false; }
   hide() { this.root.hidden = true; }
   setMobile(m) { this.root.classList.toggle('hud--mobile', !!m); }
+
+  setHint(txt) { this.el.pcHint.textContent = txt || ''; this.el.pcHint.hidden = !txt; }
+
+  setFighter(F) {
+    if (!F || this._fighterId === F.id) return;
+    this._fighterId = F.id;
+    this.el.fighterName.textContent = F.name;
+    this.el.fighterDot.style.background = '#' + (F.color || 0x4aa3ff).toString(16).padStart(6, '0');
+    this.el.superBtn.querySelector('span').textContent = F.super ? F.super.name : 'SUPER';
+    this._ammoN = 0; this._ammoV = '';   // force re-render des pips
+  }
 
   setAlive(n) { this.el.aliveN.textContent = n; }
 
@@ -78,15 +94,16 @@ export class HUD {
     this.el.zoneTxt.classList.toggle('urgent', !!urgent);
   }
 
-  setSelf(hp, mhp, ammo, ammoT, reloadS, cubes, chg) {
+  setSelf(hp, mhp, ammo, ammoT, reloadS, cubes, chg, ammoMax = 3) {
     const pct = Math.max(0, Math.min(100, (hp / mhp) * 100));
     this.el.hpFill.style.width = pct + '%';
     this.el.hpFill.style.background = pct > 50 ? '#5ede6b' : pct > 25 ? '#ffd23e' : '#ff5252';
     this.el.hpText.textContent = Math.max(0, Math.round(hp));
-    if (this._ammoN !== 3 || this._ammoV !== ammo + ':' + ammoT.toFixed(1)) {
-      this._ammoN = 3; this._ammoV = ammo + ':' + ammoT.toFixed(1);
+    const ammoKey = ammoMax + ':' + ammo + ':' + ammoT.toFixed(1);
+    if (this._ammoN !== ammoMax || this._ammoV !== ammoKey) {
+      this._ammoN = ammoMax; this._ammoV = ammoKey;
       let html = '';
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < ammoMax; i++) {
         const state = i < ammo ? 'full' : (i === ammo && ammoT > 0 ? 'loading' : 'empty');
         const pctLoad = state === 'loading' ? Math.round((ammoT / reloadS) * 100) : 0;
         html += `<i class="${state}" style="--p:${pctLoad}%"></i>`;
@@ -123,7 +140,7 @@ export class HUD {
     this.el.specName.textContent = name || '—';
   }
 
-  showEnd(results, youId, gains) {
+  showEnd(results, youId, gains, newTrophies) {
     const me = results.find(r => r.id === youId);
     const win = me && me.rank === 1;
     this.el.endTitle.textContent = win ? 'VICTOIRE !' : 'ÉLIMINÉ';
@@ -131,29 +148,49 @@ export class HUD {
     this.el.endRank.textContent = me ? `Rang #${me.rank} sur ${results.length}` : '';
     this.el.endRank.className = win ? 'win' : 'lose';
     this.el.endGains.textContent = gains
-      ? `+${gains.trophies} trophées   +${gains.coins} pièces   +${gains.xp} xp` : '';
+      ? `${gains.trophies >= 0 ? '+' : ''}${gains.trophies} trophées   +${gains.coins} pièces   +${gains.xp} xp` : '';
+    if (typeof newTrophies === 'number') {
+      this.el.endGains.textContent += `   ·  total : ${newTrophies} 🏆`;
+    }
     this.el.endList.innerHTML = results.map(r => {
       const mine = r.id === youId;
       return `<li class="${mine ? 'me' : ''} ${r.rank === 1 ? 'first' : ''}">
-        <span class="rk">${r.rank}</span><span class="nm">${esc(r.uname)}${r.bot ? '' : ''}</span>
+        <span class="rk">${r.rank}</span><span class="nm">${esc(r.uname)}</span>
         <span class="st">${r.kills} élim.</span></li>`;
     }).join('');
+    this.el.endUnlock.hidden = true;
     this.el.endScreen.hidden = false;
     if (win) this.el.endTitle.animate([{ transform: 'scale(0.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }],
       { duration: 350, easing: 'cubic-bezier(.2,1.6,.4,1)' });
+  }
+
+  /** Affiche « Nouveau fighter débloqué » sur l'écran de fin. */
+  showUnlock(names) {
+    if (!names || !names.length) return;
+    this.el.endUnlock.textContent = 'NOUVEAU FIGHTER DÉBLOQUÉ : ' + names.join(' · ');
+    this.el.endUnlock.hidden = false;
   }
 
   hideEnd() { this.el.endScreen.hidden = true; }
 
   setMobileHint(show) { this.el.mobileHint.hidden = !show; }
 
-  /** Visuel du joystick (appelé chaque frame). */
+  /** Visuel du joystick de déplacement (appelé chaque frame). */
   joystick(state) {
     if (!state) { this.el.joyBase.style.display = 'none'; return; }
     this.el.joyBase.style.display = 'block';
     this.el.joyBase.style.left = state.x + 'px';
     this.el.joyBase.style.top = state.y + 'px';
     this.el.joyKnob.style.transform = `translate(${state.dx}px, ${state.dy}px)`;
+  }
+
+  /** Knob du joystick de tir/super dans son bouton (appelé chaque frame). */
+  aimKnob(kind, st) {
+    const knob = kind === 'attack' ? this.el.fireKnob : this.el.superKnob;
+    const btn = kind === 'attack' ? this.el.fireBtn : this.el.superBtn;
+    if (!st) { knob.style.transform = 'translate(0, 0)'; btn.classList.remove('dragging'); return; }
+    knob.style.transform = `translate(${st.dx}px, ${st.dy}px)`;
+    btn.classList.toggle('dragging', !!st.dragged);
   }
 }
 

@@ -10,20 +10,29 @@ avec des bots. Jouable **PC et mobile** (choix des contrôles dans PARAMS).
 | Élément | Valeur |
 |---|---|
 | Mode | Showdown solo : 10 combattants (humains + bots) |
-| Arme | Fusil à pompe — 5 plombs, 3 munitions, rechargement 1,8 s |
-| Toucher | Hitbox généreuse (43 px), **aim assist serveur** (cône 26° + anticipation) et **auto-visée** sur mobile |
-| Super | Grenade explosive chargée en infligeant 6 000 dégâts |
+| Fighters | **6 fighters uniques** (RANGER, BRUTE, SNIPER, GRENADIER, TANK, VIPER) — PV, vitesse, attaque et super différents pour chacun |
+| Route des Trophées | Rang 1 → +8 🏆 … rang 10 → −4 (plancher à 0) ; paliers 0 / 30 / 80 / 150 / 250 / 400 🏆 débloquent les fighters |
+| Toucher | Hitbox généreuse (43 px), **aim assist serveur** (cône ≈29° + anticipation) et **auto-visée** |
+| Supers | Barrage · Charge (dash) · Railgun (perce tout) · Méga-bombe · Saut de choc · Nuée toxique (poison) |
 | Zone | Radium qui se referme dès 40 s (300 → 900 dégâts/s) |
 | Cubes | Caisse cassée = +1 cube (+400 PV max, +8 % dégâts) ; les morts lâchent les leurs |
 | Buissons | Se cacher, révélé si un ennemi s'approche à moins de 150 px |
 | Régénération | 3 s sans dégâts puis 14 % PV/s |
 | Durée | ~1 à 2 min |
 
-## Contrôles
+## Contrôles — joysticks façon BrawlStars, identiques PC & mobile
 
-- **PC** : ZQSD/WASD déplacer · souris viser · clic (maintenu) tirer · **E** ou clic droit : SUPER
-- **Mobile** : joystick gauche déplacer · tap **TIR** = auto-visée · glisser à droite = viser puis lâcher pour tirer · bouton SUPER
-- Le mode est **auto-détecté** et forçable dans PARAMS (Contrôles : Auto / PC / Mobile).
+- **Déplacer** : moitié gauche de l'écran (joystick) ou ZQSD/WASD/flèches
+- **TIR** : *tap* = tir auto-visé · *maintenir* = rafale auto-visée · *glisser* = viser (ligne de visée affichée) puis **relâcher** pour tirer
+- **SUPER** : idem, glisser pour viser la super (indicateur violet)
+- **PC** en plus : clic gauche moitié droite = joystick TIR flottant · clic droit = SUPER · Espace = tir auto · E = SUPER auto-visée
+- PARAMS → Contrôles : **Auto (joysticks BrawlStars)** / Joysticks / Souris + clavier (PC classique)
+
+## Route des Trophées & fighters
+
+- Écran **🏆 TROPHÉES** : paliers, stats détaillées de chaque fighter (PV, vitesse, dégâts, portée, munitions, super)
+- **Sélection du fighter avant le départ de la partie** (écran de file d'attente), mémorisée en BDD (`users.fighter`, migration automatique)
+- Les **bots** jouent aussi des fighters variés
 
 ## Architecture
 
@@ -35,6 +44,7 @@ server/            Node 20+ autoritaire
   db/              PostgreSQL (prod) ou SQLite (dev) — migration auto au boot
   game/
     const.js       Constantes de gameplay
+    fighters.js    Roster des 6 fighters + trophées par rang (source unique)
     map.js         Carte « Bunker » symétrique + collisions + A* (bots)
     Match.js       Simulation 30 Hz : tirs, dégâts, zone, cubes, snapshots 15 Hz
     Bots.js        IA : poursuite, strafe, esquive, cubes, survie de zone

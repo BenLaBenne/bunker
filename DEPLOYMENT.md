@@ -11,19 +11,19 @@ cd bunker                       # votre clone local
 git checkout main && git pull
 # supprimer tout SAUF .git
 find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-# extraire le zip v3 par-dessus
+# extraire le zip v4 par-dessus
 unzip ~/Downloads/bunker.zip -d .
 git add -A
-git commit -m "v3 — showdown BrawlStars : refonte complete (PC + mobile)"
+git commit -m "v4 — joysticks BrawlStars (PC+mobile) + route des Trophées + 6 fighters uniques"
 git push
 ```
 
 Render redéploie automatiquement. La base existante est **conservée** :
 comptes (`uname` + mot de passe bcrypt), sessions, trophées et statistiques
 continuent de fonctionner — la migration est automatique au démarrage
-(`CREATE TABLE IF NOT EXISTS` + colonnes manquantes ajoutées). Les anciennes
-tables de features retirées (clans, boutique…) restent en place, simplement
-ignorées.
+(`CREATE TABLE IF NOT EXISTS` + colonnes manquantes ajoutées, dont
+`users.fighter` pour le fighter sélectionné). Les anciennes tables de features
+retirées (clans, boutique…) restent en place, simplement ignorées.
 
 ## 2. Variables d'environnement Render (inchangées)
 
@@ -40,10 +40,14 @@ Build `npm install`, start `npm start`, health check `/api/health`.
 ## 3. Vérifier
 
 1. `https://votre-app.onrender.com` → écran Connexion/Inscription.
-2. **Créer un compte** → menu avec **JOUER** + **PARAMS**.
-3. JOUER → compte à rebours 5 s → la partie se remplit avec 9 bots.
-4. PC : ZQSD + souris + clic. Mobile : joystick + bouton TIR (auto-visée).
-5. Dernier debout = victoire ; trophées/pièces/xp persistés en BDD.
+2. **Créer un compte** → menu avec **JOUER**, **🏆 TROPHÉES**, **PARAMS**.
+3. 🏆 TROPHÉES → route des fighters (RANGER débloqué à 0, BRUTE à 30, SNIPER à 80,
+   GRENADIER à 150, TANK à 250, VIPER à 400) — cliquer un fighter débloqué le sélectionne.
+4. JOUER → **sélection du fighter avant le départ** → compte à rebours 5 s →
+   la partie se remplit avec 9 bots (fighters variés).
+5. Joysticks BrawlStars PC & mobile : glisser sur **TIR** pour viser, relâcher pour
+   tirer · tap = tir auto-visé · maintien = rafale · glisser sur **SUPER** pour la super.
+6. Gains par rang : 1er +8 🏆 … 10e −4 (plancher 0) → déblocages persistés en BDD.
 
 ## 4. Notes free plan
 

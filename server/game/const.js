@@ -1,5 +1,6 @@
-// server/game/const.js — Toutes les constantes de gameplay (showdown BrawlStars-like).
+// server/game/const.js — Constantes globales de gameplay (showdown BrawlStars-like).
 // Monde en pixels, serveur autoritaire à 30 Hz, snapshots 15 Hz.
+// Les stats d'attaque / super / PV / vitesse sont par FIGHTER (voir fighters.js).
 
 export const CFG = {
   // ---- Réseau / simulation ----
@@ -16,35 +17,17 @@ export const CFG = {
   // ---- Personnage ----
   UNIT_R: 24,              // rayon de collision
   HIT_R: 34,               // rayon de touche (balle vs perso) — généreux, façon BrawlStars
-  SPEED: 220,              // px/s
-  HP: 3600,
   REGEN_DELAY: 3.0,        // s sans dégâts avant régénération
   REGEN_PCT: 0.14,         // % PV max / s
 
-  // ---- Arme : fusil à pompe (5 plombs) ----
-  PELLETS: 5,
-  SPREAD: 0.21,            // demi-angle du cône (rad ≈ ±12°)
-  PELLET_DMG: 320,
-  BULLET_SPEED: 780,
-  BULLET_R: 13,
-  RANGE: 560,              // portée px (durée de vie)
-  COOLDOWN: 0.5,           // s entre deux tirs
-  AMMO: 3,                 // chargeurs (rechargement progressif)
-  RELOAD_S: 1.8,           // s par munition
-  HIT_PAD: 10,             // pardon supplémentaire (aim assist magnétique)
-
   // ---- Aim assist serveur (magnétisme + anticipation) ----
-  ASSIST_CONE: 0.45,       // demi-angle d'acquisition autour de la visée (≈26°)
-  ASSIST_MAX: 0.35,        // correction d'angle max appliquée (≈20°)
+  ASSIST_CONE: 0.50,       // demi-angle d'acquisition autour de la visée (≈29°)
+  ASSIST_MAX: 0.38,        // correction d'angle max appliquée (≈22°)
   ASSIST_LEAD: 1.0,        // anticipation du déplacement de la cible
-  ASSIST_LEAD_MAX: 1.6,    // plafond d'anticipation (px)
+  ASSIST_LEAD_MAX: 1.8,    // plafond d'anticipation (px)
 
-  // ---- Super : grenade explosive (chargée en infligeant des dégâts) ----
-  SUPER_DMG: 1000,
-  SUPER_R: 130,            // rayon d'explosion
-  SUPER_SPEED: 640,
-  SUPER_RANGE: 640,
-  SUPER_CHARGE_DMG: 6000,  // dégâts infligés pour charger la super
+  // ---- Effets d'état ----
+  POISON_TICK: 0.5,        // intervalle des ticks de poison (s)
 
   // ---- Zone de radium (force l'action) ----
   ZONE_START_S: 40,        // délai avant fermeture
@@ -64,7 +47,7 @@ export const CFG = {
   BUSH_REVEAL_R: 150,      // distance à laquelle un joueur caché est révélé
 
   // ---- Bots ----
-  BOT_DIFFICULTY: { aimError: 0.11, reaction: 0.30, dodge: 0.35, aggro: 560 }
+  BOT_DIFFICULTY: { aimError: 0.11, reaction: 0.30, dodge: 0.35, aggro: 620 }
 };
 
 export const BOT_NAMES = [

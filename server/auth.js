@@ -80,6 +80,7 @@ export function publicUser(u) {
   return {
     id: u.id, uname: u.uname, is_admin: !!u.is_admin,
     level: u.level || 1, xp: u.xp || 0, trophies: u.trophies || 0,
+    fighter: u.fighter || 'ranger',
     wins: u.wins || 0, kills: u.kills || 0, deaths: u.deaths || 0, matches: u.matches || 0,
     coins: u.coins || 0, settings
   };

@@ -1,5 +1,6 @@
 // src/game/textures.js — Textures procédurales (une seule génération au boot).
-// Style : bunker industriel sombre, néon chaud pour le gameplay lisibile.
+// Style : bunker industriel sombre, néon chaud pour le gameplay lisible.
+// Armes et projectiles par fighter : chaque fighter est visuellement distinct.
 export function makeTextures(app) {
   const gen = (g, res = 2) => app.renderer.generateTexture({ target: g, resolution: res });
   const T = {};
@@ -19,14 +20,58 @@ export function makeTextures(app) {
     g.moveTo(0, -9).lineTo(20, 0).lineTo(0, 9).closePath().fill(0x0e1116);
     T.nose = gen(g);
   }
-  // Canon
+  // ---- Armes par fighter (ancrées à gauche, rotation = direction) ----
+  // ranger : carabine standard
   {
     const g = new PIXI.Graphics();
     g.roundRect(0, -5, 34, 10, 4).fill(0x1b202a);
     g.roundRect(0, -5, 34, 10, 4).stroke({ width: 2, color: 0x465062 });
-    T.gun = gen(g);
+    T.gun_ranger = gen(g);
   }
-  // Balle : cœur chaud + halo
+  // brute : double canon large
+  {
+    const g = new PIXI.Graphics();
+    g.roundRect(0, -9, 30, 7, 3).fill(0x2a2320);
+    g.roundRect(0, 2, 30, 7, 3).fill(0x2a2320);
+    g.roundRect(0, -9, 30, 18, 4).stroke({ width: 2, color: 0x6b5344 });
+    g.roundRect(26, -9, 6, 18, 2).fill(0xff9d2e);
+    T.gun_brute = gen(g);
+  }
+  // sniper : long canon fin + lunette
+  {
+    const g = new PIXI.Graphics();
+    g.roundRect(0, -3.5, 50, 7, 3).fill(0x14202a);
+    g.roundRect(0, -3.5, 50, 7, 3).stroke({ width: 2, color: 0x2f5566 });
+    g.roundRect(18, -8, 12, 5, 2).fill(0x3adcd4);
+    T.gun_sniper = gen(g);
+  }
+  // grenadier : lance-grenades (tube court épais)
+  {
+    const g = new PIXI.Graphics();
+    g.roundRect(0, -7, 26, 14, 7).fill(0x1d2b1d);
+    g.roundRect(0, -7, 26, 14, 7).stroke({ width: 2, color: 0x3d6640 });
+    g.circle(26, 0, 8).fill(0x5ede6b);
+    g.circle(26, 0, 4).fill(0x1d2b1d);
+    T.gun_grenadier = gen(g);
+  }
+  // tank : poings doubles
+  {
+    const g = new PIXI.Graphics();
+    g.circle(6, -10, 9).fill(0x8a5a2b);
+    g.circle(6, 10, 9).fill(0x8a5a2b);
+    g.circle(6, -10, 9).stroke({ width: 2, color: 0xff9d2e });
+    g.circle(6, 10, 9).stroke({ width: 2, color: 0xff9d2e });
+    T.gun_tank = gen(g);
+  }
+  // viper : double dague
+  {
+    const g = new PIXI.Graphics();
+    g.moveTo(0, -6).lineTo(22, -4).lineTo(0, -1).closePath().fill(0xc46bff);
+    g.moveTo(0, 1).lineTo(22, 4).lineTo(0, 6).closePath().fill(0xc46bff);
+    T.gun_viper = gen(g);
+  }
+
+  // Balle standard : cœur chaud + halo
   {
     const g = new PIXI.Graphics();
     g.circle(24, 24, 20).fill({ color: 0xff9d2e, alpha: 0.22 });
@@ -34,13 +79,27 @@ export function makeTextures(app) {
     g.circle(24, 24, 6.5).fill(0xffe9c4);
     T.bullet = gen(g);
   }
-  // Super : orbe violette
+  // Grenade lobée : orbe verte (passe au-dessus des murs)
   {
     const g = new PIXI.Graphics();
-    g.circle(32, 32, 28).fill({ color: 0xc46bff, alpha: 0.25 });
-    g.circle(32, 32, 17).fill({ color: 0xa55cff, alpha: 0.75 });
-    g.circle(32, 32, 9).fill(0xe9d4ff);
-    T.super = gen(g);
+    g.circle(24, 24, 20).fill({ color: 0x5ede6b, alpha: 0.20 });
+    g.circle(24, 24, 12).fill({ color: 0x38c94f, alpha: 0.85 });
+    g.circle(21, 21, 5).fill(0xd9ffe2);
+    T.bullet_lob = gen(g);
+  }
+  // Rail du sniper : capsule cyan allongée
+  {
+    const g = new PIXI.Graphics();
+    g.roundRect(0, 14, 88, 20, 10).fill({ color: 0x3adcd4, alpha: 0.28 });
+    g.roundRect(8, 19, 72, 10, 5).fill({ color: 0x9df2ec, alpha: 0.9 });
+    T.bullet_rail = gen(g);
+  }
+  // Dard poison : petit losange violet
+  {
+    const g = new PIXI.Graphics();
+    g.circle(16, 16, 12).fill({ color: 0xc46bff, alpha: 0.22 });
+    g.moveTo(4, 16).lineTo(22, 10).lineTo(28, 16).lineTo(22, 22).closePath().fill(0xd9a9ff);
+    T.bullet_dart = gen(g);
   }
   // Caisse métallique
   {
@@ -93,6 +152,13 @@ export function makeTextures(app) {
     g.circle(20, 20, 16).fill({ color: 0xffcf7a, alpha: 0.5 });
     g.circle(20, 20, 8).fill(0xfff3d6);
     T.muzzle = gen(g);
+  }
+  // Bulle de poison (état empoisonné)
+  {
+    const g = new PIXI.Graphics();
+    g.circle(16, 16, 12).fill({ color: 0x8bff6a, alpha: 0.55 });
+    g.circle(12, 12, 4).fill({ color: 0xe2ffc9, alpha: 0.8 });
+    T.poison = gen(g);
   }
 
   return T;

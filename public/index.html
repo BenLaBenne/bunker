@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>BUNKER — Survival showdown</title>
-  <meta name="description" content="BUNKER : survival showdown 2D façon BrawlStars — 10 combattants, une zone de radium, le dernier debout gagne.">
+  <meta name="description" content="BUNKER : survival showdown 2D façon BrawlStars — 10 combattants, des fighters uniques à débloquer, une zone de radium, un seul survivant.">
   <meta name="theme-color" content="#0e1015">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
@@ -19,7 +19,7 @@
   <section id="screen-auth" class="screen" hidden>
     <div class="center-col">
       <div class="logo">BUNKER</div>
-      <div class="tagline">10 combattants · une zone de radium · un seul survivant</div>
+      <div class="tagline">10 combattants · des fighters uniques · un seul survivant</div>
       <div class="card auth-card">
         <div class="tabs">
           <button id="tab-login" class="tab active">Connexion</button>
@@ -30,7 +30,7 @@
         <div id="auth-err" class="err" hidden></div>
         <button id="auth-go" class="btn btn-primary">SE CONNECTER</button>
       </div>
-      <div class="footnote">Progression sauvegardée : trophées, victoires, éliminations.</div>
+      <div class="footnote">Progression sauvegardée : trophées, fighters débloqués, victoires.</div>
     </div>
   </section>
 
@@ -38,12 +38,28 @@
   <section id="screen-main" class="screen" hidden>
     <div class="topbar">
       <div class="player-card"><b id="menu-uname">—</b><span id="menu-trophies">0 trophées</span></div>
-      <button id="btn-params" class="btn btn-ghost">PARAMS</button>
+      <div class="topbar-actions">
+        <button id="btn-trophies" class="btn btn-ghost">🏆 TROPHÉES</button>
+        <button id="btn-params" class="btn btn-ghost">PARAMS</button>
+      </div>
     </div>
     <div class="center-col">
       <div class="logo small">BUNKER</div>
       <button id="btn-play" class="btn btn-play">JOUER</button>
       <div id="menu-stats" class="footnote"></div>
+    </div>
+  </section>
+
+  <!-- ROUTE DES TROPHÉES -->
+  <section id="screen-trophies" class="screen" hidden>
+    <div class="topbar">
+      <div class="player-card"><b id="tr-total">0</b><span>TROPHÉES</span></div>
+      <button id="btn-trophies-back" class="btn btn-ghost">RETOUR</button>
+    </div>
+    <div class="center-col wide">
+      <div id="tr-progress" class="tr-progress"></div>
+      <div id="tr-road" class="tr-road"></div>
+      <div class="footnote">Gagne des trophées (rang 1 → +8, rang 2 → +6…) pour débloquer de nouveaux fighters.</div>
     </div>
   </section>
 
@@ -54,9 +70,9 @@
         <h2>Paramètres</h2>
         <label class="row">Contrôles
           <select id="set-controls">
-            <option value="auto">Auto-détection</option>
-            <option value="pc">PC — souris + clavier</option>
-            <option value="mobile">Mobile — joystick + auto-visée</option>
+            <option value="auto">Auto (joysticks BrawlStars)</option>
+            <option value="joystick">Joysticks BrawlStars (PC + mobile)</option>
+            <option value="pc">Souris + clavier (PC)</option>
           </select>
         </label>
         <label class="row">Qualité
@@ -74,12 +90,17 @@
     </div>
   </section>
 
-  <!-- FILE D'ATTENTE -->
+  <!-- FILE D'ATTENTE + SÉLECTION DU FIGHTER -->
   <section id="screen-queue" class="screen overlay" hidden>
     <div class="card queue-card">
       <b id="queue-title">Recherche de joueurs…</b>
       <div id="queue-cd">—</div>
       <div id="queue-n"></div>
+      <div class="queue-fighter-sel">
+        <span>Ton fighter :</span><b id="queue-fighter-name">RANGER</b>
+      </div>
+      <div id="queue-fighters" class="fighter-row"></div>
+      <div class="footnote">Glisse sur TIR pour viser, relâche pour tirer · tap = tir auto-visé</div>
       <button id="btn-cancel-queue" class="btn btn-ghost">Annuler</button>
     </div>
   </section>

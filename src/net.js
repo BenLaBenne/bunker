@@ -39,9 +39,10 @@ export class Net {
   }
 
   send(obj) { if (this.open && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj)); }
-  queue() { this.send({ t: 'queue' }); }
+  queue(fighter) { this.send({ t: 'queue', fighter: fighter || undefined }); }
+  setFighter(id) { this.send({ t: 'fighter', id }); }
   leave() { this.send({ t: 'leave' }); }
-  input(mx, my, ax, ay, s) { this.send({ t: 'in', mx, my, ax, ay, s: s ? 1 : 0 }); }
+  input(mx, my, ax, ay, s, ad) { this.send({ t: 'in', mx, my, ax, ay, s: s ? 1 : 0, ad: ad || 0.55 }); }
   superReq() { this.send({ t: 'g' }); }
   close() { try { this.ws && this.ws.close(); } catch {} this.open = false; }
 }

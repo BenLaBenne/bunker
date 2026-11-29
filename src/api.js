@@ -22,5 +22,7 @@ export const api = {
   login: (uname, pword) => post('/api/auth/login', { uname, pword }),
   logout: () => post('/api/auth/logout'),
   me: () => get('/api/me'),
-  saveSettings: (settings) => post('/api/settings', { settings })
+  saveSettings: (settings) => post('/api/settings', { settings }),
+  fighters: () => get('/api/fighters'),
+  selectFighter: (fighter) => post('/api/fighter', { fighter })
 };

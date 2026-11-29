@@ -1,164 +1,238 @@
-// src/game/Controls.js — Entrées PC (ZQSD/WASD + souris) et mobile (joystick
-// virtuel + bouton TIR auto-visée + glisser pour viser + bouton SUPER).
+// src/game/Controls.js — Contrôles façon BrawlStars, IDENTIQUES sur PC et mobile :
+//  · joystick gauche (moitié gauche de l'écran / ZQSD-WASD) = déplacement ;
+//  · bouton TIR : tap = tir auto-visé · MAINTENIR = rafale auto-visée ·
+//    GLISSER = viser (ligne de visée affichée) puis RELÂCHER = tirer ;
+//  · bouton SUPER : idem, glisser pour viser la super ;
+//  · PC : clic gauche moitié droite = joystick TIR flottant · clic droit = SUPER ·
+//    Espace = tir auto-visé maintenu · E = SUPER auto-visée.
+// Option PC classique (param « Souris + clavier ») : visée curseur, clic = tir.
+
+const JOY_R = 64;          // rayon max du joystick (px écran)
+const TAP_MS = 260;        // durée max d'un « tap » (tir auto-visé au relâcher)
+const DRAG_PX = 16;        // déplacement min pour considérer une visée
+
 export class Controls {
   constructor() {
+    this.mode = 'joystick';            // 'joystick' (BrawlStars) | 'mouse' (PC classique)
+    this.isTouch = false;
     this.move = { x: 0, y: 0 };
-    this.aimAng = 0;            // direction de visée (rad)
-    this.aimWorld = null;       // point visé (souris)
-    this.shoot = false;
-    this.superTapped = false;   // consommé par la scène
-    this.mobile = false;
-    this.aimDrag = null;        // {ang} pendant le glisser-viser mobile
-    this.keys = new Set();
+
+    // Joysticks actifs (pointerId → état)
+    this.moveJoy = null;               // {id, ox, oy, dx, dy}
+    this.attackJoy = null;             // {id, ox, oy, dx, dy, t0, dragged, btn}
+    this.superJoy = null;              // idem
+
+    // Sorties de visée
+    this.aimAng = 0;
+    this.aimDist = 0.55;               // 0..1 (distance normalisée : grenades / saut)
+    this.aiming = null;                // 'attack' | 'super' | null
+    this.autoFire = false;             // tir continu auto-visé (maintien TIR / Espace)
+
+    // Tir unitaire à consommer par la scène : {kind:'attack'|'super', ang|null, dist}
+    this.pulses = [];
+
+    // Mode souris
+    this.mouse = null;
     this.mouseDown = false;
-    this.joyId = null, this.joyOX = 0, this.joyOY = 0, this.joyDX = 0, this.joyDY = 0;
-    this.fireId = null, this.fireOX = 0, this.fireOY = 0, this.fireDrag = false;
-    this._pulse = 0;            // tir unitaire (release du drag-aim)
-    this.onChange = null;
+
+    this.keys = new Set();
+    this._ctx = (e) => e.preventDefault();
   }
 
-  setMobile(m) { this.mobile = m; }
+  setMode(mode, isTouch) { this.mode = mode === 'mouse' ? 'mouse' : 'joystick'; this.isTouch = !!isTouch; }
 
   bind(canvas) {
     // ---- Clavier (e.code = position physique → ZQSD marche en AZERTY) ----
     this._kd = (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
-      if (e.code === 'KeyE' || e.code === 'ShiftLeft') this.superTapped = true;
+      if (e.code === 'KeyE' || e.code === 'ShiftLeft') this.pulses.push({ kind: 'super', ang: null, dist: 0.55 });
       if (e.code === 'Space') e.preventDefault();
     };
     this._ku = (e) => this.keys.delete(e.code);
     window.addEventListener('keydown', this._kd);
     window.addEventListener('keyup', this._ku);
 
-    // ---- Souris ----
-    this._mm = (e) => { this.mouse = { x: e.clientX, y: e.clientY }; };
-    this._md = (e) => {
-      if (e.button === 0) this.mouseDown = true;
-      if (e.button === 2) this.superTapped = true;
-    };
-    this._mu = (e) => { if (e.button === 0) this.mouseDown = false; };
-    this._ctx = (e) => e.preventDefault();
-    window.addEventListener('mousemove', this._mm);
-    canvas.addEventListener('mousedown', this._md);
-    window.addEventListener('mouseup', this._mu);
-    canvas.addEventListener('contextmenu', this._ctx);
+    // ---- Pointeurs (souris + tactile unifiés) ----
+    this._pd = (e) => this.onDown(e);
+    this._pm = (e) => this.onMove(e);
+    this._pu = (e) => this.onUp(e);
+    canvas.addEventListener('pointerdown', this._pd);
+    window.addEventListener('pointermove', this._pm);
+    window.addEventListener('pointerup', this._pu);
+    window.addEventListener('pointercancel', this._pu);
+    window.addEventListener('contextmenu', this._ctx);
 
-    // ---- Tactile : joystick gauche + zone de tir droite ----
-    this._ts = (e) => {
-      for (const t of e.changedTouches) {
-        const el = document.elementFromPoint(t.clientX, t.clientY);
-        if (el && (el.closest('#fire-btn') || el.closest('#super-btn'))) continue; // géré par les boutons
-        if (t.clientX < window.innerWidth * 0.45 && this.joyId === null) {
-          this.joyId = t.identifier;
-          this.joyOX = t.clientX; this.joyOY = t.clientY;
-          this.joyDX = 0; this.joyDY = 0;
-        } else if (this.fireId === null) {
-          // glisser-viser n'importe où à droite (hors boutons)
-          this.fireId = t.identifier;
-          this.fireOX = t.clientX; this.fireOY = t.clientY;
-          this.fireDrag = false;
-        }
-      }
-      if (e.cancelable) e.preventDefault();
-    };
-    this._tm = (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === this.joyId) {
-          let dx = t.clientX - this.joyOX, dy = t.clientY - this.joyOY;
-          const d = Math.hypot(dx, dy);
-          const max = 64;
-          if (d > max) { dx = dx / d * max; dy = dy / d * max; }
-          this.joyDX = dx; this.joyDY = dy;
-        } else if (t.identifier === this.fireId) {
-          const dx = t.clientX - this.fireOX, dy = t.clientY - this.fireOY;
-          if (Math.hypot(dx, dy) > 26) this.fireDrag = true;
-          if (this.fireDrag) this.aimDrag = { ang: Math.atan2(dy, dx) };
-        }
-      }
-      if (e.cancelable) e.preventDefault();
-    };
-    this._te = (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === this.joyId) {
-          this.joyId = null; this.joyDX = 0; this.joyDY = 0;
-        } else if (t.identifier === this.fireId) {
-          if (this.fireDrag) this._pulse = 3;      // tire au relâchement (3 messages ≈ 150 ms)
-          else this._pulseAuto = 3;                // simple tap à droite = tir auto-visée
-          this.fireId = null; this.fireDrag = false; this.aimDrag = null;
-        }
-      }
-      if (e.cancelable) e.preventDefault();
-    };
-    canvas.addEventListener('touchstart', this._ts, { passive: false });
-    canvas.addEventListener('touchmove', this._tm, { passive: false });
-    canvas.addEventListener('touchend', this._te, { passive: false });
-    canvas.addEventListener('touchcancel', this._te, { passive: false });
+    // Mode souris : suivi du curseur + clic maintenu = tir continu
+    this._mm = (e) => { this.mouse = { x: e.clientX, y: e.clientY }; };
+    this._md = (e) => { if (e.button === 0) this.mouseDown = true; };
+    this._mu = (e) => { if (e.button === 0) this.mouseDown = false; };
+    window.addEventListener('mousemove', this._mm);
+    window.addEventListener('mousedown', this._md);
+    window.addEventListener('mouseup', this._mu);
+    this._canvas = canvas;
   }
 
   unbind() {
     window.removeEventListener('keydown', this._kd);
     window.removeEventListener('keyup', this._ku);
+    this._canvas && this._canvas.removeEventListener('pointerdown', this._pd);
+    window.removeEventListener('pointermove', this._pm);
+    window.removeEventListener('pointerup', this._pu);
+    window.removeEventListener('pointercancel', this._pu);
+    window.removeEventListener('contextmenu', this._ctx);
     window.removeEventListener('mousemove', this._mm);
+    window.removeEventListener('mousedown', this._md);
     window.removeEventListener('mouseup', this._mu);
   }
 
-  /** Bouton TIR (auto-visée) — appelé par le HUD. */
-  fireButton(down) {
-    this._fireBtn = down;
-    if (down) this._pulse = 0;
+  // ---------- Boutons HUD (TIR / SUPER) — attachés par le HUD ----------
+  attachButton(el, kind) {
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const joy = { id: e.pointerId, ox: r.left + r.width / 2, oy: r.top + r.height / 2,
+        dx: 0, dy: 0, t0: performance.now(), dragged: false, btn: el };
+      if (kind === 'attack') this.attackJoy = joy; else this.superJoy = joy;
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      el.classList.add('pressed');
+    });
+    const release = (e) => {
+      const joy = kind === 'attack' ? this.attackJoy : this.superJoy;
+      if (!joy || joy.id !== e.pointerId) return;
+      el.classList.remove('pressed');
+      this.resolveAimJoy(joy, kind);
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('lostpointercapture', (e) => release(e));
   }
-  superButton() { this.superTapped = true; }
 
-  /** Recalcule état d'entrée ; selfPos fourni par la scène pour la visée souris. */
+  // ---------- Pointeurs canvas ----------
+  onDown(e) {
+    if (this.mode === 'mouse') return;             // la souris classique n'utilise pas de joysticks
+    if (e.pointerType !== 'mouse' && e.cancelable) e.preventDefault();
+    const W = window.innerWidth;
+    const isMouse = e.pointerType === 'mouse';
+    // Moitié gauche → joystick de déplacement (tactile ; souris possible aussi)
+    if (e.clientX < W * 0.45 && !isMouse && this.moveJoy === null) {
+      this.moveJoy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, dx: 0, dy: 0 };
+      return;
+    }
+    // Moitié droite → joysticks d'attaque flottants
+    if (e.clientX >= W * 0.45 || isMouse) {
+      if (isMouse && e.button === 2 && this.superJoy === null) {
+        this.superJoy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, dx: 0, dy: 0,
+          t0: performance.now(), dragged: false };
+      } else if ((!isMouse || e.button === 0) && this.attackJoy === null) {
+        this.attackJoy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, dx: 0, dy: 0,
+          t0: performance.now(), dragged: false };
+      }
+    }
+  }
+
+  onMove(e) {
+    for (const joy of [this.moveJoy, this.attackJoy, this.superJoy]) {
+      if (!joy || joy.id !== e.pointerId) continue;
+      let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
+      const d = Math.hypot(dx, dy);
+      if (d > JOY_R) { dx = dx / d * JOY_R; dy = dy / d * JOY_R; }
+      joy.dx = dx; joy.dy = dy;
+      if (d > DRAG_PX) joy.dragged = true;
+    }
+  }
+
+  onUp(e) {
+    if (this.moveJoy && this.moveJoy.id === e.pointerId) {
+      this.moveJoy = null;
+      return;
+    }
+    if (this.attackJoy && this.attackJoy.id === e.pointerId) {
+      this.resolveAimJoy(this.attackJoy, 'attack');
+      return;
+    }
+    if (this.superJoy && this.superJoy.id === e.pointerId) {
+      this.resolveAimJoy(this.superJoy, 'super');
+    }
+  }
+
+  /** Au relâchement d'un joystick de tir : tap → auto-visée · drag → tir visé. */
+  resolveAimJoy(joy, kind) {
+    if (this.attackJoy === joy) this.attackJoy = null;
+    if (this.superJoy === joy) this.superJoy = null;
+    joy.btn && joy.btn.classList.remove('pressed');
+    const len = Math.hypot(joy.dx, joy.dy);
+    const held = performance.now() - joy.t0;
+    if (joy.dragged && len > DRAG_PX) {
+      this.pulses.push({ kind, ang: Math.atan2(joy.dy, joy.dx), dist: Math.max(0.25, Math.min(1, len / JOY_R)) });
+    } else if (kind === 'attack' && held < TAP_MS) {
+      this.pulses.push({ kind: 'attack', ang: null, dist: 0.55 });   // tap = tir auto-visé
+    } else if (kind === 'super') {
+      this.pulses.push({ kind: 'super', ang: null, dist: 0.55 });    // tap super = auto-visé
+    }
+    // maintien sans drag : l'autoFire continu était actif → il s'arrête simplement
+    this.autoFire = false;
+  }
+
+  takePulses() {
+    if (!this.pulses.length) return [];
+    const p = this.pulses;
+    this.pulses = [];
+    return p;
+  }
+
+  /** Recalcule l'état d'entrée ; selfPos + screenToWorld fournis par la scène. */
   update(selfPos, screenToWorld) {
-    // Déplacement
+    // ---- Déplacement ----
     let mx = 0, my = 0;
     const k = this.keys;
     if (k.has('KeyW') || k.has('ArrowUp')) my -= 1;
     if (k.has('KeyS') || k.has('ArrowDown')) my += 1;
     if (k.has('KeyA') || k.has('ArrowLeft')) mx -= 1;
     if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
-    if (this.mobile && this.joyId !== null) {
-      const d = Math.hypot(this.joyDX, this.joyDY);
-      if (d > 6) { mx = this.joyDX / 64; my = this.joyDY / 64; }
+    if (this.moveJoy) {
+      const d = Math.hypot(this.moveJoy.dx, this.moveJoy.dy);
+      if (d > 6) { mx = this.moveJoy.dx / JOY_R; my = this.moveJoy.dy / JOY_R; }
     }
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
     this.move.x = mx; this.move.y = my;
 
-    // Visée
-    let shooting = false;
-    if (this._pulseAuto > 0) { this._pulseAuto--; shooting = true; }
-    if (this.mobile) {
-      if (this.aimDrag) {
-        this.aimAng = this.aimDrag.ang;
-      } else if (this._fireBtn || this._pulseAuto > 0) {
-        shooting = true;   // auto-visée gérée par la scène
-      }
-      if (this.fireId !== null && !this.fireDrag) shooting = false;
-    } else {
+    // ---- Auto-fire : maintien du bouton TIR sans viser, ou Espace ----
+    this.autoFire = (this.attackJoy && !this.attackJoy.dragged &&
+        performance.now() - this.attackJoy.t0 > TAP_MS) || k.has('Space');
+
+    // ---- Visée ----
+    this.aiming = null;
+    if (this.mode === 'mouse') {
       if (selfPos && this.mouse) {
         const w = screenToWorld(this.mouse.x, this.mouse.y);
-        this.aimWorld = w;
         this.aimAng = Math.atan2(w.y - selfPos.y, w.x - selfPos.x);
+        const d = Math.hypot(w.x - selfPos.x, w.y - selfPos.y);
+        this.aimDist = Math.max(0.25, Math.min(1, d / 600));
       }
-      shooting = this.mouseDown || k.has('Space');
+    } else if (this.attackJoy && this.attackJoy.dragged) {
+      this.aiming = 'attack';
+      this.aimAng = Math.atan2(this.attackJoy.dy, this.attackJoy.dx);
+      this.aimDist = Math.max(0.25, Math.min(1, Math.hypot(this.attackJoy.dx, this.attackJoy.dy) / JOY_R));
+    } else if (this.superJoy && this.superJoy.dragged) {
+      this.aiming = 'super';
+      this.aimAng = Math.atan2(this.superJoy.dy, this.superJoy.dx);
+      this.aimDist = Math.max(0.25, Math.min(1, Math.hypot(this.superJoy.dx, this.superJoy.dy) / JOY_R));
     }
-    if (this._pulse > 0) { shooting = true; this._pulse--; }
-    this.shoot = shooting;
     return this;
   }
 
-  /** Vrai une fois après un appui SUPER (le consomme). */
-  takeSuperTap() {
-    if (this.superTapped) { this.superTapped = false; return true; }
-    return false;
+  /** État du joystick de déplacement pour le HUD (base + knob). */
+  moveJoyState() {
+    if (!this.moveJoy) return null;
+    return { x: this.moveJoy.ox - 70, y: this.moveJoy.oy - 70, dx: this.moveJoy.dx, dy: this.moveJoy.dy };
   }
 
-  /** Tir unitaire (drag-aim release) — la scène le consomme. */
-  takePulse() {
-    const p = this.shoot && this._pulse > 0;
-    return this.shoot;
+  /** État du joystick de tir ancré sur un bouton (knob dans le bouton). */
+  btnJoyState(kind) {
+    const joy = kind === 'attack' ? this.attackJoy : this.superJoy;
+    if (!joy || !joy.btn) return null;
+    return { dx: joy.dx, dy: joy.dy, dragged: joy.dragged };
   }
 }
