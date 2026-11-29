@@ -38,6 +38,10 @@ export class Controls {
     this.keys = new Set();
     this._ctx = (e) => e.preventDefault();
 
+    // Emotes / tags (clavier PC) — branchés par main.js
+    this.onEmote = null;
+    this.onTag = null;
+
     // Spectateur : tap/clic sur le canvas → observer le joueur visé
     this.spectating = false;
     this.onCanvasTap = null;
@@ -52,6 +56,9 @@ export class Controls {
       this.keys.add(e.code);
       if (e.code === 'KeyE' || e.code === 'ShiftLeft') this.pulses.push({ kind: 'super', ang: null, dist: 0.55 });
       if (e.code === 'Space') e.preventDefault();
+      // Emotes : touches 1-4 · Tag au sol : T
+      if (/^Digit[1-4]$/.test(e.code) && this.onEmote) this.onEmote(Number(e.code.slice(5)) - 1);
+      if (e.code === 'KeyT' && this.onTag) this.onTag();
     };
     this._ku = (e) => this.keys.delete(e.code);
     window.addEventListener('keydown', this._kd);

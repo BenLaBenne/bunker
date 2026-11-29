@@ -73,7 +73,7 @@ agent-browser eval "window.ui.qs(\"#admin-maps [data-act='edit']\")"
 agent-browser wait 800
 chk "$(agent-browser eval "!!document.getElementById('mapedit-canvas')")" "éditeur de map ouvert (canvas)"
 agent-browser eval "window.__statsAvant = document.getElementById('me-stats').textContent; 'ok'"
-# Dessine un mur (pointer events sur le canvas) + une caisse
+# SYMÉTRIE 4× (active par défaut) : un tracé ajoute 4 murs (4 quadrants)
 agent-browser eval "
   (() => {
     const cv = document.getElementById('mapedit-canvas');
@@ -82,20 +82,34 @@ agent-browser eval "
     pe(cv, 'pointerdown', r.left + 120, r.top + 120);
     window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 260, clientY: r.top + 190, pointerId: 7, isPrimary: true }));
     window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 260, clientY: r.top + 190, pointerId: 7, isPrimary: true }));
-    // change l'outil → CAISSE puis pose une caisse (position RELATIVE au canvas)
+    return document.getElementById('me-stats').textContent;
+  })()"
+agent-browser wait 300
+chk "$(agent-browser eval "
+  (() => {
+    const n = s => (s.match(/(\d+) murs/) || [0,0])[1];
+    const av = window.__statsAvant || '', ap = document.getElementById('me-stats').textContent;
+    return Number(n(ap)) === Number(n(av)) + 4;
+  })()")" "mur ajouté avec SYMÉTRIE 4× (+4)"
+# Désactive la symétrie → +1 par pose ; pose une caisse hors des murs
+agent-browser eval "document.querySelector(\"#me-tools [data-act='sym']\").click(); 'ok'"
+agent-browser eval "
+  (() => {
+    const cv = document.getElementById('mapedit-canvas');
+    const r = cv.getBoundingClientRect();
+    const pe = (el, t, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: y, pointerId: 7, isPrimary: true }));
     document.querySelector(\"#me-tools [data-tool='crate']\").click();
-    pe(cv, 'pointerdown', r.left + r.width * 0.62, r.top + r.height * 0.62);
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + r.width * 0.62, clientY: r.top + r.height * 0.62, pointerId: 7, isPrimary: true }));
+    pe(cv, 'pointerdown', r.left + r.width * 0.85, r.top + r.height * 0.50);
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + r.width * 0.85, clientY: r.top + r.height * 0.50, pointerId: 7, isPrimary: true }));
     return document.getElementById('me-stats').textContent;
   })()"
 agent-browser wait 400
 chk "$(agent-browser eval "
   (() => {
-    const n = s => (s.match(/(\d+) murs/) || [0,0])[1];
     const c = s => (s.match(/(\d+) caisses/) || [0,0])[1];
     const av = window.__statsAvant || '', ap = document.getElementById('me-stats').textContent;
-    return Number(n(ap)) === Number(n(av)) + 1 && Number(c(ap)) === Number(c(av)) + 1;
-  })()")" "mur + caisse ajoutés dans l'éditeur (+1/+1)"
+    return Number(c(ap)) === Number(c(av)) + 1;
+  })()")" "caisse ajoutée sans symétrie (+1)"
 agent-browser screenshot "/tmp/smoke_admin_maps_${MODE}.png"
 agent-browser eval "window.ui.qs(\"#admin-maps [data-act='savemap']\")"
 agent-browser wait 1100

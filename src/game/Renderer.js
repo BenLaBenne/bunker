@@ -1,7 +1,14 @@
 // src/game/Renderer.js — Rendu Pixi du monde : sol pré-cuit (1 texture), murs
 // vectoriels, buissons au-dessus des unités, sprites groupés par calque.
 // Chaque fighter a son arme, son corps à l'échelle et ses projectiles.
-// Optimisé mobile : aucun filtre, peu de draw calls, textures générées une fois.
+// BOUTIQUE : skins (presets + dessins personnalisés), emotes (bulles au-dessus
+// des persos), tags (sprays au sol). Équipes : couleurs de nom TDM bleu/rouge,
+// camarades verts en duo/trio. Optimisé mobile : zéro filtre, peu de draw calls.
+import { pixelsToTexture } from './textures.js';
+
+// Taille logique d'un sprite d'emote (48 px générés, affichés à ~40)
+const EMOTE_SPRITE_PX = 48;
+
 export class Renderer {
   constructor(app, tex) {
     this.app = app;
@@ -12,6 +19,7 @@ export class Renderer {
     this.world = new PIXI.Container();
     this.layers = {
       floor: new PIXI.Container(),
+      tags: new PIXI.Container(),     // sprays au sol (boutique)
       zone: new PIXI.Container(),
       ground: new PIXI.Container(),   // cubes + caisses
       walls: new PIXI.Container(),
@@ -28,6 +36,8 @@ export class Renderer {
     this.cubeSprites = [];
     this.crateSprites = [];
     this.bulletSprites = new Map();
+    this.tagSprites = [];             // {s, t} — TTL décroissant
+    this.emoteBubbles = new Map();    // unitId → {c, t, i}
     this.zoneG = new PIXI.Graphics();
     this.aimG = new PIXI.Graphics();
     this.layers.zone.addChild(this.zoneG);
@@ -35,6 +45,13 @@ export class Renderer {
     this.wallCount = 0;
     this.t = 0;
     this.fighterOf = () => null;
+    this.customTexCache = new Map();  // JSON dessin → texture (réutilisée)
+  }
+
+  textureFromDrawing(desc) {
+    const key = JSON.stringify(desc.d);
+    if (!this.customTexCache.has(key)) this.customTexCache.set(key, pixelsToTexture(desc.d));
+    return this.customTexCache.get(key);
   }
 
   // ---------- Construction de la carte ----------
@@ -45,8 +62,8 @@ export class Renderer {
 
     // Sol : une seule RenderTexture (murs inclus en vectoriel au-dessus)
     const g = new PIXI.Graphics();
-    g.rect(0, 0, this.W, this.W).fill(0x22252c);
-    // dalles
+    g.rect(0, 0, this.W, this.W).fill(0x1d2027);
+    // dalles béton
     for (let i = 0; i <= this.W; i += 300) {
       g.rect(i - 1, 0, 2, this.W).fill({ color: 0x39404d, alpha: 0.10 });
       g.rect(0, i - 1, this.W, 2).fill({ color: 0x39404d, alpha: 0.10 });
@@ -56,7 +73,7 @@ export class Renderer {
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < 70; i++) {
       const x = rnd() * this.W, y = rnd() * this.W, w = 60 + rnd() * 220, h = 60 + rnd() * 220;
-      g.roundRect(x, y, w, h, 30).fill({ color: rnd() > 0.5 ? 0x171a20 : 0x2c313c, alpha: 0.35 });
+      g.roundRect(x, y, w, h, 30).fill({ color: rnd() > 0.5 ? 0x14171d : 0x262b34, alpha: 0.35 });
     }
     // ombres portées des murs
     for (const [x, y, w, h] of map.walls) {
@@ -114,11 +131,16 @@ export class Renderer {
     this.unitViews.clear();
     for (const [, s] of this.bulletSprites) s.destroy();
     this.bulletSprites.clear();
+    for (const { s } of this.tagSprites) s.destroy();
+    this.tagSprites = [];
+    for (const [, b] of this.emoteBubbles) b.c.destroy();
+    this.emoteBubbles.clear();
     this.aimG.clear();
     this.zoneG.clear();
   }
 
-  /** fightersById : Map id → fighter (stats + couleur d'accent). */
+  /** fightersById : Map id → fighter (stats + couleur d'accent). Les entrées du
+   *  roster portent maintenant team, skin, tag, emotes (descripteurs boutique). */
   setRoster(roster, colors, youId, fightersById) {
     this.fighterOf = (id) => {
       const r = roster.find(x => x.id === id);
@@ -127,17 +149,39 @@ export class Renderer {
     for (const [, v] of this.unitViews) v.container.destroy();
     this.unitViews.clear();
     this.youId = youId;
+    const meRow = roster.find(r => r.id === youId);
+    this.youTeam = meRow ? meRow.team : -1;
+    this.teamMode = roster.some(r => r.team !== undefined) &&
+      new Set(roster.map(r => r.team)).size < roster.length;
     for (const r of roster) {
       const F = fightersById ? fightersById.get(r.fighter) : null;
       const c = new PIXI.Container();
       const shadow = new PIXI.Sprite(this.tex.shadow);
       shadow.anchor.set(0.5); shadow.position.set(0, 18); shadow.scale.set(1.1);
+      const base = new PIXI.Sprite(this.tex.ring);
+      base.anchor.set(0.5); base.scale.set(0.9); base.visible = r.id === youId;
+      base.tint = colors[r.color % colors.length]; base.alpha = 0.3;
       const body = new PIXI.Sprite(this.tex.body);
-      body.anchor.set(0.5); body.tint = colors[r.color % colors.length];
+      body.anchor.set(0.5);
+      // ---- SKIN (boutique) ----
+      let pattern = null;
+      const skin = r.skin || { k: 'none' };
+      if (skin.k === 'custom' && skin.d && Array.isArray(skin.d.px)) {
+        body.texture = this.textureFromDrawing(skin);
+        body.tint = 0xffffff;
+        body.scale.set(2.0 * (F ? F.scale : 1));   // dessin 24×24 → corps 48 px
+      } else {
+        body.tint = colors[r.color % colors.length];
+        body.scale.set(F ? F.scale : 1);
+        if (skin.k === 'preset' && this.tex['pattern_' + skin.p]) {
+          pattern = new PIXI.Sprite(this.tex['pattern_' + skin.p]);
+          pattern.anchor.set(0.5);
+          pattern.scale.set((F ? F.scale : 1) * 0.52);
+        }
+      }
       const nose = new PIXI.Sprite(this.tex.nose);
       nose.anchor.set(0, 0.5);
       // Arme : texture dédiée au fighter, sinon par TYPE d'attaque, sinon standard
-      // (les fighters créés par l'admin ont une arme selon leur type d'attaque)
       const gunId = F ? (this.tex['gun_' + F.id] ? F.id
         : (F.attack && this.tex['gun_' + F.attack.kind] ? F.attack.kind : 'ranger')) : 'ranger';
       const gun = new PIXI.Sprite(this.tex['gun_' + gunId] || this.tex.gun_ranger);
@@ -148,23 +192,24 @@ export class Renderer {
       ready.anchor.set(0.5); ready.alpha = 0; ready.tint = 0xffd23e; ready.scale.set(0.7);
       const pois = new PIXI.Sprite(this.tex.poison);
       pois.anchor.set(0.5); pois.position.set(0, -54); pois.alpha = 0; pois.scale.set(0.8);
-      const base = new PIXI.Sprite(this.tex.ring);
-      base.anchor.set(0.5); base.scale.set(0.9); base.visible = r.id === youId;
-      base.tint = colors[r.color % colors.length]; base.alpha = 0.3;
+      // Nom : couleur par équipe (moi = or, camarade = vert, ennemi = blanc,
+      // TDM : bleu / rouge par équipe)
+      let nameFill = 0xffffff;
+      if (r.id === youId) nameFill = 0xffd23e;
+      else if (this.youTeam !== undefined && r.team === this.youTeam && this.teamMode) nameFill = 0x7dff9c;
       const name = new PIXI.Text({
         text: r.uname + (r.id === youId ? ' (toi)' : ''),
         style: { fontFamily: 'Arial, sans-serif', fontSize: 16, fontWeight: 'bold',
-          fill: r.id === youId ? 0xffd23e : 0xffffff, stroke: { color: 0x000000, width: 3 } }
+          fill: nameFill, stroke: { color: 0x000000, width: 3 } }
       });
       name.anchor.set(0.5); name.y = -42; name.resolution = 2;
       const hp = new PIXI.Graphics();
       hp.y = -30;
-      const scale = F ? F.scale : 1;
-      body.scale.set(scale);
-      c.addChild(shadow, base, body, gun, nose, flash, ready, pois, hp, name);
+      c.addChild(shadow, base, body, ...(pattern ? [pattern] : []), gun, nose, flash, ready, pois, hp, name);
       this.layers.units.addChild(c);
       this.unitViews.set(r.id, { container: c, body, gun, nose, flash, ready, pois, hp, name,
-        shadow, id: r.id, bot: r.bot, color: colors[r.color % colors.length], fighter: F,
+        shadow, base, pattern, id: r.id, bot: r.bot, color: colors[r.color % colors.length],
+        fighter: F, team: r.team, emotes: r.emotes || [],
         flashT: 0, x: -100, y: -100 });
     }
   }
@@ -172,6 +217,48 @@ export class Renderer {
   flashUnit(id) {
     const v = this.unitViews.get(id);
     if (v) v.flashT = 0.1;
+  }
+
+  // ---------- Tags au sol (boutique) ----------
+  addTag(x, y, tagDesc, uniqueId) {
+    if (!tagDesc) return;
+    let tex = null;
+    if (tagDesc.k === 'preset' && this.tex['tag_' + tagDesc.id]) tex = this.tex['tag_' + tagDesc.id];
+    else if (tagDesc.k === 'custom' && tagDesc.d) tex = this.textureFromDrawing(tagDesc);
+    if (!tex) return;
+    const s = new PIXI.Sprite(tex);
+    s.anchor.set(0.5);
+    s.position.set(x, y);
+    s.alpha = 0.55;
+    s.rotation = ((uniqueId || 0) % 4 - 1.5) * 0.12;
+    s.scale.set(120 / 96);
+    this.layers.tags.addChild(s);
+    this.tagSprites.push({ s, t: 20 });
+    while (this.tagSprites.length > 14) {
+      const old = this.tagSprites.shift();
+      old.s.destroy();
+    }
+  }
+
+  // ---------- Emotes (bulles au-dessus des persos) ----------
+  showEmote(unitId, i) {
+    const v = this.unitViews.get(unitId);
+    if (!v || !v.emotes || i < 0 || i >= v.emotes.length) return;
+    const tex = this.tex['emote_' + v.emotes[i]];
+    if (!tex) return;
+    let b = this.emoteBubbles.get(unitId);
+    if (b) b.c.destroy();
+    const c = new PIXI.Container();
+    const bubble = new PIXI.Sprite(this.tex.emote_bubble);
+    bubble.anchor.set(0.5);
+    const em = new PIXI.Sprite(tex);
+    em.anchor.set(0.5);
+    em.scale.set(40 / EMOTE_SPRITE_PX);
+    c.addChild(bubble, em);
+    c.position.set(v.x, v.y - 66);
+    c.alpha = 0;
+    this.layers.fx.addChild(c);
+    this.emoteBubbles.set(unitId, { c, t: 2.5, id: unitId });
   }
 
   // ---------- État par snapshot ----------
@@ -218,8 +305,7 @@ export class Renderer {
     for (const st of states) {
       const v = this.unitViews.get(st.id);
       if (!v) continue;
-      v.container.visible = !st.dead;
-      if (st.dead) continue;
+      v.container.visible = true;
       // hauteur de saut (super TANK) : le corps s'élève, l'ombre reste au sol
       const lift = (st.leapH || 0) * 80;
       v.x = st.x; v.y = st.y;
@@ -230,13 +316,10 @@ export class Renderer {
       v.nose.rotation = st.ang;
       v.nose.position.set(Math.cos(st.ang) * 14, Math.sin(st.ang) * 14);
       v.gun.position.set(Math.cos(st.ang) * 8, Math.sin(st.ang) * 8);
-      // bush : caché si ennemi loin de moi
+      // buisson : translucide (le serveur n'envoie QUE les unités visibles)
       let alpha = 1;
       if (st.bush) {
-        const me = states.find(s => s.id === you);
-        const near = me && Math.hypot(me.x - st.x, me.y - st.y) < this.cfg.bushRevealR;
         if (st.id === you) alpha = 0.6;
-        else if (!near) { v.container.visible = false; continue; }
         else alpha = 0.75;
       }
       v.container.alpha = alpha;
@@ -244,23 +327,56 @@ export class Renderer {
       if (st.flash) v.flashT = 0.09;
       v.flashT = Math.max(0, v.flashT - dt);
       v.flash.alpha = v.flashT > 0 ? 0.85 : 0;
-      // poison : bulle verte
-      v.pois.alpha = st.poisoned ? 0.75 + 0.25 * Math.sin(this.t * 8) : 0;
-      // super prête : anneau pulsant
-      v.ready.alpha = st.chg >= 1 ? 0.5 + 0.4 * Math.sin(this.t * 6) : 0;
-      v.ready.scale.set(0.66 + 0.06 * Math.sin(this.t * 6));
+      v.flash.tint = 0xffffff;
+      // étourdi : flash jaune pulsé
+      if (st.stun) {
+        v.flash.alpha = 0.35 + 0.3 * Math.sin(this.t * 14);
+        v.flash.tint = 0xffd23e;
+      }
+      // poison / brûlure : bulle teintée
+      if (st.poisoned || st.burned) {
+        v.pois.tint = st.burned ? 0xff7a3c : 0x8bff6a;
+        v.pois.alpha = 0.75 + 0.25 * Math.sin(this.t * 8);
+      } else v.pois.alpha = 0;
+      // ralenti : anneau cyan
+      if (st.slowed) {
+        v.ready.tint = 0x3adcd4;
+        v.ready.alpha = 0.5 + 0.3 * Math.sin(this.t * 5);
+        v.ready.scale.set(0.78);
+      } else {
+        // super prête : anneau pulsant
+        v.ready.tint = 0xffd23e;
+        v.ready.alpha = st.chg >= 1 ? 0.5 + 0.4 * Math.sin(this.t * 6) : 0;
+        v.ready.scale.set(0.66 + 0.06 * Math.sin(this.t * 6));
+      }
       // barre de vie
       v.hp.clear();
       const wHp = Math.max(0, Math.min(1, st.hp / st.mhp));
+      const isAlly = this.teamMode && st.team !== undefined && st.team === this.youTeam && st.id !== you;
       v.hp.roundRect(-27, 0, 54, 7, 3).fill({ color: 0x10131a, alpha: 0.8 });
-      v.hp.roundRect(-25, 1, 50 * wHp, 5, 2).fill(wHp > 0.5 ? 0x5ede6b : wHp > 0.25 ? 0xffd23e : 0xff5252);
-      v.name.visible = true;
+      v.hp.roundRect(-25, 1, 50 * wHp, 5, 2)
+        .fill(isAlly ? 0x3d8bff : wHp > 0.5 ? 0x5ede6b : wHp > 0.25 ? 0xffd23e : 0xff5252);
       if (st.id === you) mePos = st;
     }
     // cubes : flottement
     for (const s of this.cubeSprites) {
       s.y += Math.sin(this.t * 3 + s.phase) * 0.18;
       s.rotation = Math.sin(this.t * 1.5 + s.phase) * 0.12;
+    }
+    // tags : TTL + fondu
+    for (let i = this.tagSprites.length - 1; i >= 0; i--) {
+      const tg = this.tagSprites[i];
+      tg.t -= dt;
+      if (tg.t <= 0) { tg.s.destroy(); this.tagSprites.splice(i, 1); continue; }
+      if (tg.t < 3) tg.s.alpha = 0.55 * (tg.t / 3);
+    }
+    // emotes : apparition, suivi du perso, disparition
+    for (const [id, b] of this.emoteBubbles) {
+      b.t -= dt;
+      const v = this.unitViews.get(id);
+      if (!v || b.t <= 0) { b.c.destroy(); this.emoteBubbles.delete(id); continue; }
+      b.c.position.set(v.container.x, v.container.y - (v.container.visible ? 66 : 0));
+      b.c.alpha = Math.min(1, b.c.alpha + dt * 6);
     }
     return mePos;
   }

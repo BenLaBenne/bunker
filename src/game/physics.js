@@ -1,5 +1,7 @@
 // src/game/physics.js — Collisions côté client (identiques au serveur) pour la
 // prédiction locale du déplacement. Murs = AABB, caisses vivantes = cercles.
+// moveCircle : sous-pas de 8 px + glissement axe par axe + affinage dichotomie
+// (même algorithme que server/game/map.js → prédiction serveur exacte).
 
 let walls = [], crates = [], crateR = 26;
 
@@ -24,12 +26,33 @@ export function blockedAt(x, y, r) {
   return false;
 }
 
+/** Déplacement avec glissement le long des murs (sous-pas + dichotomie). */
 export function moveCircle(x, y, dx, dy, r) {
-  let nx = x + dx;
-  if (blockedAt(nx, y, r)) nx = x;
-  let ny = y + dy;
-  if (blockedAt(nx, ny, r)) ny = y;
-  return [nx, ny];
+  const total = Math.hypot(dx, dy);
+  const steps = Math.max(1, Math.ceil(total / 8));
+  let cx = x, cy = y;
+  for (let i = 0; i < steps; i++) {
+    const sx = dx / steps, sy = dy / steps;
+    let nx = cx + sx, ny = cy + sy;
+    if (!blockedAt(nx, ny, r)) { cx = nx; cy = ny; continue; }
+    nx = cx + sx;
+    if (blockedAt(nx, cy, r)) {
+      nx = cx;
+      for (let s = sx; Math.abs(s) > 0.5; s *= 0.5) {
+        if (!blockedAt(cx + s, cy, r)) { nx = cx + s; break; }
+      }
+    }
+    ny = cy + sy;
+    if (blockedAt(nx, ny, r)) {
+      ny = cy;
+      for (let s = sy; Math.abs(s) > 0.5; s *= 0.5) {
+        if (!blockedAt(nx, cy + s, r)) { ny = cy + s; break; }
+      }
+    }
+    if (nx === cx && ny === cy) break;
+    cx = nx; cy = ny;
+  }
+  return [cx, cy];
 }
 
 /** Rayon contre murs + caisses : distance d'impact ou maxDist. */

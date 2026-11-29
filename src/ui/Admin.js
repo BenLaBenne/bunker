@@ -1,8 +1,10 @@
 // src/ui/Admin.js — Panneau ADMIN (visible uniquement pour is_admin = 1) :
 //  · Onglet UTILISATEURS : liste, ban/unban, promotion/retrait admin, trophées ;
-//  · Onglet FIGHTERS : création / modification / suppression (toutes les stats) ;
+//  · Onglet FIGHTERS : création / modification / suppression (toutes les stats)
+//    + EFFETS SPÉCIAUX (poison, brûlure, ralenti, étourdi) par attaque & super ;
 //  · Onglet CARTES : liste, publication, suppression + éditeur de map intégré
-//    (murs, buissons, caisses) avec grille 2400×2400.
+//    (murs, buissons, caisses — SYMÉTRIE 4 voies, ANNULER, modèle Bunker) ;
+//  · Onglet NEWS : publication d'annonces visibles par tous les joueurs.
 // Les modifications fighters/cartes s'appliquent aux prochaines parties
 // (roster + pool de cartes rechargés côté serveur à chaque mutation).
 import { api } from '../api.js';
@@ -20,6 +22,10 @@ const SUP_KINDS = [
   ['barrage', 'Barrage'], ['charge', 'Charge (dash)'], ['rail', 'Railgun'],
   ['lob', 'Bombe lobée'], ['leap', 'Saut de choc']
 ];
+const FX_KINDS = [
+  ['', 'Aucun effet'], ['poison', 'Poison (dps)'], ['burn', 'Brûlure (dps)'],
+  ['slow', 'Ralentissement (%)'], ['stun', 'Étourdissement']
+];
 
 export class Admin {
   constructor(cb) {
@@ -32,11 +38,13 @@ export class Admin {
       tabs: {
         users: document.getElementById('atab-users'),
         fighters: document.getElementById('atab-fighters'),
-        maps: document.getElementById('atab-maps')
+        maps: document.getElementById('atab-maps'),
+        news: document.getElementById('atab-news')
       },
       users: document.getElementById('admin-users'),
       fighters: document.getElementById('admin-fighters'),
-      maps: document.getElementById('admin-maps')
+      maps: document.getElementById('admin-maps'),
+      news: document.getElementById('admin-news')
     };
 
     this.el.back.addEventListener('click', () => { sfx.play('click'); this.close(); });
@@ -49,6 +57,7 @@ export class Admin {
     this.el.fighters.addEventListener('click', (e) => this.fightersClick(e));
     this.el.fighters.addEventListener('submit', (e) => { if (e.target.id === 'af-form') { e.preventDefault(); this.saveFighter(); } });
     this.el.maps.addEventListener('click', (e) => this.mapsClick(e));
+    this.el.news.addEventListener('click', (e) => this.newsClick(e));
 
     // ---- Éditeur de map (canvas 2D) ----
     this.tool = 'wall';
@@ -59,7 +68,8 @@ export class Admin {
 
   // ---------- Navigation ----------
   open() {
-    for (const id of ['screen-auth', 'screen-main', 'screen-params', 'screen-trophies', 'screen-queue']) {
+    for (const id of ['screen-auth', 'screen-main', 'screen-params', 'screen-trophies', 'screen-queue',
+      'screen-shop', 'screen-news', 'screen-friends']) {
       const s = document.getElementById(id);
       if (s) s.hidden = true;
     }
@@ -79,9 +89,11 @@ export class Admin {
     this.el.users.hidden = name !== 'users';
     this.el.fighters.hidden = name !== 'fighters';
     this.el.maps.hidden = name !== 'maps';
+    this.el.news.hidden = name !== 'news';
     if (name === 'users') this.renderUsers();
     if (name === 'fighters') { this.formOpen = null; this.renderFighters(); }
     if (name === 'maps') { this.stopEditor(); this.renderMaps(); }
+    if (name === 'news') this.renderNews();
   }
 
   err(box, e) {
@@ -198,6 +210,37 @@ export class Admin {
       <input id="${id}" type="${type}" value="${esc(value)}" step="${step}"></label>`;
   }
 
+  /** Bloc EFFET SPÉCIAL (poison / brûlure / ralenti / étourdi) pour l'attaque
+   *  ou la super. p = préfixe d'id ('a' attaque, 's' super). */
+  effectFields(p, eff) {
+    const kind = eff ? String(eff.kind || '') : '';
+    return `
+      <h3>EFFET SPÉCIAL ${p === 'a' ? 'ATTAQUE' : 'SUPER'}</h3>
+      <div class="fgrid">
+        <label class="frow"><span>Type d'effet</span>
+          <select id="af-${p}-fx">${FX_KINDS.map(([v, l]) => `<option value="${v}" ${kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        ${this.field('Dégâts/s (poison, brûlure)', `af-${p}-fxdps`, eff && eff.dps != null ? eff.dps : 110)}
+        ${this.field('Puissance % (ralenti)', `af-${p}-fxpct`, eff && eff.pct != null ? eff.pct : 0.4, 'number', '0.05')}
+        ${this.field('Durée (s)', `af-${p}-fxdur`, eff && eff.dur != null ? eff.dur : 3, 'number', '0.5')}
+      </div>`;
+  }
+
+  collectEffect(p) {
+    const kind = document.getElementById(`af-${p}-fx`).value;
+    if (!kind) return null;
+    const eff = { kind };
+    if (kind === 'poison' || kind === 'burn') {
+      eff.dps = this.num(`af-${p}-fxdps`, 110);
+      eff.dur = this.num(`af-${p}-fxdur`, 3);
+    } else if (kind === 'slow') {
+      eff.pct = this.num(`af-${p}-fxpct`, 0.4);
+      eff.dur = this.num(`af-${p}-fxdur`, 2);
+    } else if (kind === 'stun') {
+      eff.dur = this.num(`af-${p}-fxdur`, 0.7);
+    }
+    return eff;
+  }
+
   renderFighterForm() {
     const f = this.formOpen;
     const box = this.el.fighters;
@@ -236,6 +279,7 @@ export class Admin {
           ${this.field('Rayon zone (lob/mêlée)', 'af-aradius', A.radius ?? 95)}
           ${this.field('Arc (mêlée, rad)', 'af-aarc', A.arc ?? 1.3, 'number', '0.1')}
         </div>
+        ${this.effectFields('a', A.effect || null)}
         <h3>SUPER</h3>
         <div class="fgrid">
           <label class="frow"><span>Type</span>
@@ -251,6 +295,7 @@ export class Admin {
           ${this.field('Rayon zone (lob/saut)', 'af-sradius', S.radius ?? 160)}
           ${this.field('Charge requise (dégâts)', 'af-scharge', S.charge)}
         </div>
+        ${this.effectFields('s', S.effect || null)}
         <label class="frow wide"><span>Description de la super</span>
           <textarea id="af-sdescr" rows="2">${esc(S.descr || S.desc || '')}</textarea></label>
         <div class="admin-actions">
@@ -301,7 +346,8 @@ export class Admin {
         cd: this.num('af-acd', 0.45),
         r: this.num('af-ar', 12),
         radius: this.num('af-aradius', 95),
-        arc: this.num('af-aarc', 1.3)
+        arc: this.num('af-aarc', 1.3),
+        effect: this.collectEffect('a')
       },
       super: {
         kind: document.getElementById('af-skind').value,
@@ -315,7 +361,8 @@ export class Admin {
         dist: this.num('af-sdist', 420),
         radius: this.num('af-sradius', 160),
         charge: this.num('af-scharge', 6000),
-        descr: document.getElementById('af-sdescr').value
+        descr: document.getElementById('af-sdescr').value,
+        effect: this.collectEffect('s')
       }
     };
     // Même slugification que le serveur (accents → nuls, espaces/tirets → '_')
@@ -339,6 +386,58 @@ export class Admin {
       this.formOpen = null;
       this.renderFighters();
     } catch (er) { this.cb.toast('Erreur : ' + (MSG[er.code] || er.code || er.message || 'SERVER_ERROR')); }
+  }
+
+  // ================= NEWS =================
+  async renderNews() {
+    const box = this.el.news;
+    box.innerHTML = '<div class="footnote">Chargement…</div>';
+    try {
+      const { news } = await api.adminNews();
+      box.innerHTML = `
+        <div class="card admin-form">
+          <h2>POSTER UNE NEWS</h2>
+          <label class="frow"><span>Titre</span>
+            <input id="an-title" type="text" maxlength="64" placeholder="Nouvelle mise à jour…"></label>
+          <label class="frow wide"><span>Message</span>
+            <textarea id="an-body" rows="3" placeholder="Contenu visible par tous les joueurs"></textarea></label>
+          <div class="admin-actions"><button class="mini-btn primary" data-act="postnews">PUBLIER (notifie tout le monde)</button></div>
+        </div>
+        <h3>DERNIÈRES NEWS (${news.length})</h3>
+        ${news.map(n => `
+        <div class="admin-row" data-id="${n.id}">
+          <b class="uname">${esc(n.title)}</b>
+          <span class="grow">${esc(String(n.body || '').slice(0, 60))}</span>
+          <button class="mini-btn danger" data-act="delnews">Supprimer</button>
+        </div>`).join('') || '<div class="footnote">Aucune news.</div>'}`;
+    } catch (e) { this.err(box, e); }
+  }
+
+  async newsClick(e) {
+    if (e.target.closest('[data-act="postnews"]')) { this.postNews(); return; }
+    const btn = e.target.closest('[data-act="delnews"]');
+    if (!btn) return;
+    const row = btn.closest('.admin-row');
+    if (!row || !confirm('Supprimer cette news ?')) return;
+    try {
+      await api.adminDeleteNews(Number(row.dataset.id));
+      this.cb.toast('News supprimée');
+      this.renderNews();
+    } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
+  }
+
+  async postNews() {
+    const title = document.getElementById('an-title').value.trim();
+    const body = document.getElementById('an-body').value.trim();
+    if (!title) { this.cb.toast('Titre requis'); return; }
+    try {
+      await api.adminPostNews(title, body);
+      document.getElementById('an-title').value = '';
+      document.getElementById('an-body').value = '';
+      sfx.play('cube');
+      this.cb.toast('News publiée — notification envoyée à tous les joueurs connectés');
+      this.renderNews();
+    } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
   }
 
   // ================= CARTES =================
@@ -396,9 +495,11 @@ export class Admin {
       data: {
         walls: map && map.data && Array.isArray(map.data.walls) ? map.data.walls.map(w => w.slice()) : [],
         bushes: map && map.data && Array.isArray(map.data.bushes) ? map.data.bushes.map(b => b.slice()) : [],
-        crates: map && map.data && Array.isArray(map.data.crates) ? map.data.crates.map(c => ({ x: c.x, y: c.y })) : []
+        crates: map && map.data && Array.isArray(map.data.crates) ? map.data.crates.map(c => ({ x: c.x, y: c.y, cubes: c.cubes || 1 })) : []
       }
     };
+    this.sym = true;          // symétrie 4 quadrants par défaut
+    this.undoStack = [];
     this.el.maps.innerHTML = `
       <div class="admin-actions">
         <button class="mini-btn" data-act="backlist">← LISTE</button>
@@ -411,10 +512,13 @@ export class Admin {
         <button class="mini-btn ${this.tool === 'bush' ? 'active' : ''}" data-tool="bush">BUISSON</button>
         <button class="mini-btn ${this.tool === 'crate' ? 'active' : ''}" data-tool="crate">CAISSE</button>
         <button class="mini-btn ${this.tool === 'erase' ? 'active' : ''}" data-tool="erase">GOMME</button>
-        <span class="footnote">Murs/buissons : glisser pour dessiner un rectangle · caisse : cliquer · gomme : cliquer sur l'élément</span>
+        <button class="mini-btn ${this.sym ? 'active' : ''}" data-act="sym">SYMÉTRIE 4×</button>
+        <button class="mini-btn" data-act="undo">ANNULER</button>
+        <button class="mini-btn" data-act="template">MODÈLE BUNKER</button>
+        <button class="mini-btn danger" data-act="clearall">TOUT EFFACER</button>
       </div>
       <canvas id="mapedit-canvas" width="640" height="640"></canvas>
-      <div class="footnote" id="me-stats"></div>`;
+      <div class="footnote">Murs/buissons : glisser pour dessiner un rectangle · caisse : cliquer · gomme : cliquer sur l'élément · symétrie : chaque tracé est reflété aux 4 quadrants</div>`;
     this.canvas = document.getElementById('mapedit-canvas');
     this.bindEditor();
     this.drawEditor();
@@ -447,13 +551,11 @@ export class Admin {
       const p = toWorld(e);
       const d = this.editing && this.editing.data;
       if (!d) return;
+      this.pushUndo();
       if (this.tool === 'wall' || this.tool === 'bush') {
         this.drag = { x0: snap(p.x), y0: snap(p.y), x1: snap(p.x), y1: snap(p.y) };
       } else if (this.tool === 'crate') {
-        const x = snap(p.x), y = snap(p.y);
-        if (!d.walls.some(([wx, wy, ww, wh]) => x >= wx && x <= wx + ww && y >= wy && y <= wy + wh)) {
-          d.crates.push({ x, y });
-        }
+        this.placeMirrored('crates', snap(p.x), snap(p.y), null);
         this.drawEditor();
       } else if (this.tool === 'erase') {
         this.eraseAt(p);
@@ -472,7 +574,7 @@ export class Admin {
       const x = Math.min(this.drag.x0, this.drag.x1), y = Math.min(this.drag.y0, this.drag.y1);
       const w = Math.abs(this.drag.x1 - this.drag.x0), h = Math.abs(this.drag.y1 - this.drag.y0);
       if (w >= 12 && h >= 12) {
-        (this.tool === 'wall' ? d.walls : d.bushes).push([x, y, w, h]);
+        this.placeMirrored(this.tool === 'wall' ? 'walls' : 'bushes', x, y, [w, h]);
       }
       this.drag = null;
       this.drawEditor();
@@ -481,6 +583,36 @@ export class Admin {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     this._bindCanvas = { down, move, up };
+  }
+
+  /** Placement avec SYMÉTRIE 4 quadrants (miroir horizontal/vertical autour du centre). */
+  placeMirrored(list, x, y, wh) {
+    const d = this.editing.data;
+    const add = (qx, qy) => {
+      if (list === 'crates') {
+        if (!d.walls.some(([wx, wy, ww, wh]) => qx >= wx && qx <= wx + ww && qy >= wy && qy <= wy + wh) &&
+            !d.crates.some(c => Math.hypot(c.x - qx, c.y - qy) < 44)) {
+          d.crates.push({ x: qx, y: qy, cubes: 1 });
+        }
+      } else {
+        if (!d[list].some(([vx, vy, vw, vh]) => vx === qx && vy === qy && vw === wh[0] && vh === wh[1])) {
+          d[list].push([qx, qy, wh[0], wh[1]]);
+        }
+      }
+    };
+    if (this.sym) {
+      const mx = WORLD - x - (wh ? wh[0] : 0), my = WORLD - y - (wh ? wh[1] : 0);
+      add(x, y);
+      if (mx !== x) add(mx, y);
+      if (my !== y) add(x, my);
+      if (mx !== x && my !== y) add(mx, my);
+    } else add(x, y);
+  }
+
+  pushUndo() {
+    if (!this.editing) return;
+    this.undoStack.push(JSON.stringify(this.editing.data));
+    if (this.undoStack.length > 40) this.undoStack.shift();
   }
 
   eraseAt(p) {
@@ -537,8 +669,13 @@ export class Admin {
       ctx.lineWidth = 2;
       ctx.strokeRect(x * k, y * k, w * k, h * k);
     }
-    const stats = document.getElementById('me-stats');
-    if (stats) stats.textContent = `${d.walls.length} murs · ${d.bushes.length} buissons · ${d.crates.length} caisses — spawns automatiques (points cyan)`;
+    const stats = document.getElementById('me-stats') || (() => {
+      const el = document.createElement('div');
+      el.className = 'footnote'; el.id = 'me-stats';
+      cv.after(el);
+      return el;
+    })();
+    stats.textContent = `${d.walls.length} murs · ${d.bushes.length} buissons · ${d.crates.length} caisses — spawns automatiques (points cyan) · symétrie ${this.sym ? 'ON' : 'OFF'}`;
   }
 
   async saveEditing(publish) {
@@ -571,12 +708,52 @@ export class Admin {
       return true;
     }
     const act = e.target.closest('[data-act]');
-    if (act && ['backlist', 'savemap', 'savepub'].includes(act.dataset.act)) {
-      if (act.dataset.act === 'backlist') { this.stopEditor(); this.renderMaps(); }
-      if (act.dataset.act === 'savemap') this.saveEditing(false);
-      if (act.dataset.act === 'savepub') this.saveEditing(true);
+    if (act && ['backlist', 'savemap', 'savepub', 'sym', 'undo', 'template', 'clearall'].includes(act.dataset.act)) {
+      const a = act.dataset.act;
+      if (a === 'backlist') { this.stopEditor(); this.renderMaps(); }
+      if (a === 'savemap') this.saveEditing(false);
+      if (a === 'savepub') this.saveEditing(true);
+      if (a === 'sym') {
+        this.sym = !this.sym;
+        act.classList.toggle('active', this.sym);
+        this.cb.toast(this.sym ? 'Symétrie 4× activée' : 'Symétrie désactivée');
+      }
+      if (a === 'undo') {
+        const prev = this.undoStack && this.undoStack.pop();
+        if (prev && this.editing) {
+          this.editing.data = JSON.parse(prev);
+          this.drawEditor();
+          this.cb.toast('Annulé');
+        }
+      }
+      if (a === 'template') this.loadTemplate();
+      if (a === 'clearall') {
+        if (!this.editing) return true;
+        this.pushUndo();
+        this.editing.data = { walls: [], bushes: [], crates: [] };
+        this.drawEditor();
+        this.cb.toast('Carte vidée');
+      }
       return true;
     }
     return false;
+  }
+
+  /** Charge le modèle Bunker par défaut comme point de départ. */
+  async loadTemplate() {
+    try {
+      const { map } = await api.adminDefaultMap();
+      this.pushUndo();
+      this.editing.data = {
+        walls: (map.data.walls || []).map(w => [w[0], w[1], w[2], w[3]]),
+        bushes: (map.data.bushes || []).map(b => [b[0], b[1], b[2], b[3]]),
+        crates: (map.data.crates || []).map(c => ({ x: c.x, y: c.y, cubes: c.cubes || 1 }))
+      };
+      if (!this.editing.id) this.editing.name = 'Bunker variante';
+      const nameEl = document.getElementById('me-name');
+      if (nameEl && !this.editing.id) nameEl.value = this.editing.name;
+      this.drawEditor();
+      this.cb.toast('Modèle Bunker chargé');
+    } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
   }
 }

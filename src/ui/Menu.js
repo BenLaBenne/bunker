@@ -1,9 +1,17 @@
 // src/ui/Menu.js — Écrans DOM : authentification (uname & pword), menu principal
-// (JOUER), route des Trophées (fighters à débloquer), sélection du fighter avant
-// le départ de la partie, paramètres (contrôles PC/mobile, qualité, sons).
+// (choix du MODE + JOUER), route des Trophées (fighters à débloquer), sélection
+// du fighter avant le départ, paramètres, boutique/news/amis (badges, pièces).
 import { sfx } from '../audio.js';
 
 const hex = (c) => '#' + (c || 0x4aa3ff).toString(16).padStart(6, '0');
+
+const MODES_UI = [
+  ['solo', 'SOLO', '1 contre tous'],
+  ['duo', 'DUO', 'équipes de 2'],
+  ['trio', 'TRIO', 'équipes de 3'],
+  ['dm', 'DM', 'mort de mort — kills'],
+  ['tdm', 'TDM', '5 contre 5, kills']
+];
 
 export class Menu {
   constructor(cb) {
@@ -15,14 +23,19 @@ export class Menu {
       tabLogin: $('tab-login'), tabRegister: $('tab-register'),
       uname: $('auth-uname'), pword: $('auth-pword'), err: $('auth-err'), go: $('auth-go'),
       unameL: $('menu-uname'), menuTrophies: $('menu-trophies'), stats: $('menu-stats'),
+      menuCoins: $('menu-coins'),
       play: $('btn-play'), btnParams: $('btn-params'), btnTrophies: $('btn-trophies'),
       btnAdmin: $('btn-admin'), admin: $('screen-admin'),
+      btnShop: $('btn-shop'), btnNews: $('btn-news'), newsBadge: $('news-badge'),
+      btnFriends: $('btn-friends'),
+      modePicker: $('mode-picker'),
       trTotal: $('tr-total'), trProgress: $('tr-progress'), trRoad: $('tr-road'),
       btnTrophiesBack: $('btn-trophies-back'),
       setControls: $('set-controls'), setQuality: $('set-quality'),
       setSound: $('set-sound'), setVibrate: $('set-vibrate'),
       logout: $('btn-logout'), paramsBack: $('btn-params-back'),
       queueTitle: $('queue-title'), queueCd: $('queue-cd'), queueN: $('queue-n'),
+      queueMode: $('queue-mode'),
       queueFighters: $('queue-fighters'), queueFighterName: $('queue-fighter-name'),
       cancelQueue: $('btn-cancel-queue')
     };
@@ -30,12 +43,14 @@ export class Menu {
     this.mode = 'login';
     this.fightersData = null;
     this.selectedFighter = 'ranger';
+    this.selectedMode = localStorage.getItem('bk_mode') || 'solo';
+    if (!MODES_UI.some(m => m[0] === this.selectedMode)) this.selectedMode = 'solo';
     this.el.tabLogin.addEventListener('click', () => this.setMode('login'));
     this.el.tabRegister.addEventListener('click', () => this.setMode('register'));
     this.el.go.addEventListener('click', () => this.submit());
     this.el.pword.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.submit(); });
     this.el.uname.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.el.pword.focus(); });
-    this.el.play.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onPlay(); });
+    this.el.play.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onPlay(this.selectedMode); });
     this.el.btnParams.addEventListener('click', () => { sfx.init(); this.showParams(); });
     this.el.paramsBack.addEventListener('click', () => this.showMain());
     if (this.el.btnAdmin) this.el.btnAdmin.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onAdmin(); });
@@ -43,6 +58,21 @@ export class Menu {
     this.el.btnTrophiesBack.addEventListener('click', () => this.showMain());
     this.el.logout.addEventListener('click', () => this.cb.onLogout());
     this.el.cancelQueue.addEventListener('click', () => this.cb.onCancelQueue());
+    if (this.el.btnShop) this.el.btnShop.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onShop(); });
+    if (this.el.btnNews) this.el.btnNews.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onNews(); });
+    if (this.el.btnFriends) this.el.btnFriends.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onFriends(); });
+    // Sélecteur de MODE
+    if (this.el.modePicker) {
+      this.renderModePicker();
+      this.el.modePicker.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-mode]');
+        if (!b) return;
+        sfx.play('click');
+        this.selectedMode = b.dataset.mode;
+        localStorage.setItem('bk_mode', this.selectedMode);
+        this.renderModePicker();
+      });
+    }
     [this.el.setControls, this.el.setQuality, this.el.setSound, this.el.setVibrate].forEach(el =>
       el.addEventListener('change', () => this.cb.onSettings(this.readSettings())));
 
@@ -109,21 +139,41 @@ export class Menu {
 
   showTrophies() { this.hideAll(); this.el.trophies.hidden = false; }
 
-  /** Masque tous les écrans menu (y compris le panneau admin). */
+  /** Masque tous les écrans menu (y compris panneau admin, boutique, news, amis). */
   hideAll() {
     this.el.auth.hidden = true; this.el.params.hidden = true;
     this.el.queue.hidden = true; this.el.trophies.hidden = true; this.el.main.hidden = true;
     if (this.el.admin) this.el.admin.hidden = true;
+    for (const id of ['screen-shop', 'screen-news', 'screen-friends']) {
+      const s = document.getElementById(id);
+      if (s) s.hidden = true;
+    }
   }
 
   setUser(user) {
     this.el.unameL.textContent = user.uname;
     this.el.menuTrophies.textContent = `${user.trophies || 0} trophées`;
+    if (this.el.menuCoins) this.el.menuCoins.textContent = `${user.coins || 0} pièces`;
     const k = user.kills || 0, w = user.wins || 0, m = user.matches || 0;
     this.el.stats.textContent = `${w} victoires · ${k} éliminations · ${m} parties`;
     if (user.fighter) this.selectedFighter = user.fighter;
     // Bouton ADMIN uniquement pour is_admin = 1
     if (this.el.btnAdmin) this.el.btnAdmin.hidden = !user.is_admin;
+  }
+
+  // ---------- Choix du MODE ----------
+  renderModePicker() {
+    this.el.modePicker.innerHTML = MODES_UI.map(([key, label, sub]) => `
+      <button class="mode-btn ${this.selectedMode === key ? 'selected' : ''}" data-mode="${key}">
+        <b>${label}</b><span>${sub}</span>
+      </button>`).join('');
+  }
+
+  /** Badge de news non lues. */
+  setNewsBadge(n) {
+    if (!this.el.newsBadge) return;
+    this.el.newsBadge.hidden = !n;
+    this.el.newsBadge.textContent = n > 9 ? '9+' : n;
   }
 
   // ---------- Route des Trophées ----------
@@ -206,6 +256,10 @@ export class Menu {
   showQueue(cd, n) {
     this.hideAll();
     this.el.queue.hidden = false;
+    if (this.el.queueMode) {
+      const m = MODES_UI.find(x => x[0] === this.selectedMode);
+      this.el.queueMode.textContent = m ? m[1] : 'SOLO';
+    }
     this.renderQueueFighters();
     this.updateQueue(cd, n);
   }

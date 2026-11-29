@@ -69,7 +69,20 @@ export async function seed() {
     }
   } catch (err) { console.warn('[seed] carte par défaut :', err.message); }
 
-  // ---- 4) Compte admin via variables d'environnement (optionnel) ----
+  // ---- 4) News de bienvenue (une seule fois) ----
+  try {
+    const newsRows = await db.query('SELECT COUNT(*) AS c FROM news');
+    if (Number(newsRows[0].c) === 0) {
+      await db.query(
+        'INSERT INTO news (title, body, author, created_at) VALUES (?,?,?,?)',
+        ['Bienvenue dans le bunker !',
+         'Nouvelle saison : 5 modes de jeu (survie solo, duo, trio, DM, TDM), boutique avec skins personnalisables, emotes, tags au sol, news et système d\u2019amis. Bonnes parties !',
+         'admin', nowIso()]);
+      console.log('[seed] news de bienvenue créée');
+    }
+  } catch (err) { console.warn('[seed] news :', err.message); }
+
+  // ---- 5) Compte admin via variables d'environnement (optionnel) ----
   if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
     try {
       const uname = process.env.ADMIN_USERNAME;

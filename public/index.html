@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <title>BUNKER — Survival showdown</title>
-  <meta name="description" content="BUNKER : survival showdown 2D façon BrawlStars — 10 combattants, des fighters uniques à débloquer, une zone de radium, un seul survivant.">
-  <meta name="theme-color" content="#0e1015">
+  <title>BUNKER — Survival Showdown</title>
+  <meta name="description" content="BUNKER : survival showdown 2D façon BrawlStars — 5 modes (solo, duo, trio, DM, TDM), des fighters uniques à débloquer, boutique avec skins dessinables, emotes et tags, une zone de radium.">
+  <meta name="theme-color" content="#0c0e12">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -19,7 +19,7 @@
   <section id="screen-auth" class="screen" hidden>
     <div class="center-col">
       <div class="logo">BUNKER</div>
-      <div class="tagline">10 combattants · des fighters uniques · un seul survivant</div>
+      <div class="tagline">Survival Showdown · 5 modes · 1 seul survivant</div>
       <div class="card auth-card">
         <div class="tabs">
           <button id="tab-login" class="tab active">Connexion</button>
@@ -30,22 +30,29 @@
         <div id="auth-err" class="err" hidden></div>
         <button id="auth-go" class="btn btn-primary">SE CONNECTER</button>
       </div>
-      <div class="footnote">Progression sauvegardée : trophées, fighters débloqués, victoires.</div>
+      <div class="footnote">Progression sauvegardée : trophées, fighters, pièces, skins.</div>
     </div>
   </section>
 
   <!-- MENU PRINCIPAL -->
   <section id="screen-main" class="screen" hidden>
     <div class="topbar">
-      <div class="player-card"><b id="menu-uname">—</b><span id="menu-trophies">0 trophées</span></div>
+      <div class="player-card">
+        <b id="menu-uname">—</b>
+        <span><i id="menu-coins" class="coin-chip">0 pièces</i> · <i id="menu-trophies">0 trophées</i></span>
+      </div>
       <div class="topbar-actions">
-        <button id="btn-admin" class="btn btn-ghost admin-btn" hidden>⚙ ADMIN</button>
-        <button id="btn-trophies" class="btn btn-ghost">🏆 TROPHÉES</button>
+        <button id="btn-admin" class="btn btn-ghost admin-btn" hidden>ADMIN</button>
+        <button id="btn-news" class="btn btn-ghost">NEWS<em id="news-badge" class="badge-dot" hidden>0</em></button>
+        <button id="btn-friends" class="btn btn-ghost">AMIS</button>
+        <button id="btn-shop" class="btn btn-ghost">BOUTIQUE</button>
+        <button id="btn-trophies" class="btn btn-ghost">TROPHÉES</button>
         <button id="btn-params" class="btn btn-ghost">PARAMS</button>
       </div>
     </div>
     <div class="center-col">
       <div class="logo small">BUNKER</div>
+      <div id="mode-picker" class="mode-picker"></div>
       <button id="btn-play" class="btn btn-play">JOUER</button>
       <div id="menu-stats" class="footnote"></div>
     </div>
@@ -61,6 +68,58 @@
       <div id="tr-progress" class="tr-progress"></div>
       <div id="tr-road" class="tr-road"></div>
       <div class="footnote">Gagne des trophées (rang 1 → +8, rang 2 → +6…) pour débloquer de nouveaux fighters.</div>
+    </div>
+  </section>
+
+  <!-- BOUTIQUE -->
+  <section id="screen-shop" class="screen" hidden>
+    <div class="topbar">
+      <div class="player-card"><b>BOUTIQUE</b><span id="shop-coins">0 pièces</span></div>
+      <button id="btn-shop-back" class="btn btn-ghost">RETOUR</button>
+    </div>
+    <div class="center-col wide">
+      <div class="tabs admin-tabs">
+        <button id="stb-skins" class="tab active">SKINS</button>
+        <button id="stb-emotes" class="tab">EMOTES</button>
+        <button id="stb-tags" class="tab">TAGS</button>
+      </div>
+      <div id="shop-body"></div>
+    </div>
+    <div id="shop-editor" hidden></div>
+  </section>
+
+  <!-- NEWS -->
+  <section id="screen-news" class="screen" hidden>
+    <div class="topbar">
+      <div class="player-card"><b>NEWS</b><span>Toutes les annonces</span></div>
+      <button id="btn-news-back" class="btn btn-ghost">RETOUR</button>
+    </div>
+    <div class="center-col wide">
+      <div id="news-form" class="card admin-form" hidden>
+        <h2>POSTER UNE NEWS</h2>
+        <label class="frow"><span>Titre</span><input id="news-title" type="text" maxlength="64" placeholder="Titre de l'annonce"></label>
+        <label class="frow wide"><span>Message</span><textarea id="news-body" rows="3" placeholder="Visible par tous les joueurs"></textarea></label>
+        <div class="admin-actions"><button id="btn-news-post" class="mini-btn primary">PUBLIER</button></div>
+      </div>
+      <div id="news-list"></div>
+    </div>
+  </section>
+
+  <!-- AMIS -->
+  <section id="screen-friends" class="screen" hidden>
+    <div class="topbar">
+      <div class="player-card"><b>AMIS</b><span>Jouez ensemble, même partie</span></div>
+      <button id="btn-friends-back" class="btn btn-ghost">RETOUR</button>
+    </div>
+    <div class="center-col wide">
+      <div id="party-bar" class="party-bar"></div>
+      <div class="card admin-form">
+        <label class="frow"><span>Ajouter un ami (pseudo)</span>
+          <input id="friend-uname" type="text" maxlength="16" placeholder="Pseudo exact" spellcheck="false"></label>
+        <div class="admin-actions"><button id="btn-friend-add" class="mini-btn primary">+ AJOUTER</button></div>
+      </div>
+      <div id="friends-list"></div>
+      <div class="footnote">Invité en party ? Vous entrerez dans la MÊME partie — même équipe en duo et trio (party de 3 max).</div>
     </div>
   </section>
 
@@ -95,6 +154,7 @@
   <section id="screen-queue" class="screen overlay" hidden>
     <div class="card queue-card">
       <b id="queue-title">Recherche de joueurs…</b>
+      <div class="queue-mode-line">MODE : <b id="queue-mode">SOLO</b></div>
       <div id="queue-cd">—</div>
       <div id="queue-n"></div>
       <div class="queue-fighter-sel">
@@ -117,10 +177,12 @@
         <button id="atab-users" class="tab active">UTILISATEURS</button>
         <button id="atab-fighters" class="tab">FIGHTERS</button>
         <button id="atab-maps" class="tab">CARTES</button>
+        <button id="atab-news" class="tab">NEWS</button>
       </div>
       <div id="admin-users"></div>
       <div id="admin-fighters" hidden></div>
       <div id="admin-maps" hidden></div>
+      <div id="admin-news" hidden></div>
     </div>
   </section>
 

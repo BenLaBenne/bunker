@@ -1,10 +1,12 @@
-// src/net.js — Client WebSocket du jeu : connexion, file d'attente, entrées.
+// src/net.js — Client WebSocket du jeu : connexion, file d'attente (par mode),
+// entrées, emotes/tags, party.
 export class Net {
   constructor() {
     this.ws = null;
     this.on = {};            // callbacks par type de message
     this.token = null;
     this.open = false;
+    this.emotes = [];        // emotes équipées (envoyées au HUD au démarrage du match)
   }
   onMsg(type, fn) { this.on[type] = fn; }
 
@@ -39,10 +41,12 @@ export class Net {
   }
 
   send(obj) { if (this.open && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj)); }
-  queue(fighter) { this.send({ t: 'queue', fighter: fighter || undefined }); }
+  queue(fighter, mode) { this.send({ t: 'queue', fighter: fighter || undefined, mode: mode || 'solo' }); }
   setFighter(id) { this.send({ t: 'fighter', id }); }
   leave() { this.send({ t: 'leave' }); }
   input(mx, my, ax, ay, s, ad) { this.send({ t: 'in', mx, my, ax, ay, s: s ? 1 : 0, ad: ad || 0.55 }); }
   superReq() { this.send({ t: 'g' }); }
+  emote(i) { this.send({ t: 'emote', i }); }
+  tag() { this.send({ t: 'tag' }); }
   close() { try { this.ws && this.ws.close(); } catch {} this.open = false; }
 }

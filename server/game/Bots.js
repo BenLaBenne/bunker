@@ -26,6 +26,7 @@ function visibleEnemy(match, u) {
   let best = null, bd = Infinity;
   for (const t of match.units) {
     if (t === u || t.dead) continue;
+    if (match.M.teamSize > 1 && t.team === u.team) continue;   // camarades : jamais des cibles
     const d = Math.hypot(t.x - u.x, t.y - u.y);
     if (d > D.aggro * 1.2) continue;
     if (t.inBush && d > CFG.BUSH_REVEAL_R + 40) continue;
@@ -82,10 +83,10 @@ export const Bots = {
     if (enemy && bt.target !== enemy.id) { bt.target = enemy.id; bt.reactT = D.reaction; }
     else if (!enemy) bt.target = null;
 
-    // --- Danger : zone de radium prioritaire ---
+    // --- Danger : zone de radium prioritaire (modes survie uniquement) ---
     const z = match.zone;
     const dz = Math.hypot(u.x - z.x, u.y - z.y);
-    const mustRun = dz > z.r - 90;
+    const mustRun = match.M.zone && dz > z.r - 90;
     if (mustRun) {
       const a = Math.random() * TAU, r = Math.random() * Math.max(60, z.r * 0.5);
       moveToward(match, u, z.x + Math.cos(a) * r, z.y + Math.sin(a) * r, dt);

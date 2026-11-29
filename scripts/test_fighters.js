@@ -3,7 +3,7 @@
 // Usage : node scripts/test_fighters.js
 import { Match } from '../server/game/Match.js';
 import { FIGHTERS, fighterById, trophiesForRank, unlockedIds } from '../server/game/fighters.js';
-import { CFG } from '../server/game/const.js';
+import { CFG, MODES } from '../server/game/const.js';
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -136,7 +136,7 @@ check('400 trophées → les 6 fighters', unlockedIds(400).length === FIGHTERS.l
   const m = new Match(1, [{ userId: 42, uname: 'Tester', isBot: false, human: null, fighter: 'grenadier' }]);
   const dt = 1 / 30;
   let i = 0;
-  for (; i < CFG.MATCH_MAX_S * 30 && m.state !== 'end'; i++) {
+  for (; i < MODES.solo.timeS * 30 && m.state !== 'end'; i++) {
     const me = m.units[0];
     if (!me.dead) {
       me.in.mx = Math.cos(i / 90); me.in.my = Math.sin(i / 90);

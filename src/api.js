@@ -25,6 +25,18 @@ export const api = {
   saveSettings: (settings) => post('/api/settings', { settings }),
   fighters: () => get('/api/fighters'),
   selectFighter: (fighter) => post('/api/fighter', { fighter }),
+  // ---- Boutique (skins, emotes, tags + dessins personnalisés) ----
+  shop: () => get('/api/shop'),
+  shopBuy: (kind, id) => post('/api/shop/buy', { kind, id }),
+  shopEquip: (kind, id, slot) => post('/api/shop/equip', { kind, id, slot }),
+  shopCustom: (kind, name, data) => post('/api/shop/custom', { kind, name, data }),
+  shopDeleteDrawing: (id) => post(`/api/shop/custom/${id}/delete`),
+  // ---- News & amis ----
+  news: () => get('/api/news'),
+  friends: () => get('/api/friends'),
+  friendAdd: (uname) => post('/api/friends', { uname }),
+  friendAccept: (id) => post(`/api/friends/${id}/accept`),
+  friendRemove: (id) => post(`/api/friends/${id}/remove`),
   // ---- Admin (is_admin = 1) ----
   adminUsers: () => get('/api/admin/users'),
   adminSetBan: (id, banned) => post(`/api/admin/users/${id}/ban`, { banned }),
@@ -34,8 +46,12 @@ export const api = {
   adminSaveFighter: (fighter) => post('/api/admin/fighters', { fighter }),
   adminDeleteFighter: (id) => post(`/api/admin/fighters/${id}/delete`),
   adminMaps: () => get('/api/admin/maps'),
+  adminDefaultMap: () => get('/api/admin/defaultmap'),
   adminMap: (id) => get(`/api/admin/maps/${id}`),
   adminSaveMap: (map) => post('/api/admin/maps', { map }),
   adminPublishMap: (id, published) => post(`/api/admin/maps/${id}/publish`, { published }),
-  adminDeleteMap: (id) => post(`/api/admin/maps/${id}/delete`)
+  adminDeleteMap: (id) => post(`/api/admin/maps/${id}/delete`),
+  adminNews: () => get('/api/admin/news'),
+  adminPostNews: (title, body) => post('/api/admin/news', { title, body }),
+  adminDeleteNews: (id) => post(`/api/admin/news/${id}/delete`)
 };

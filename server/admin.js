@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import { db } from './db/index.js';
 import { FIGHTERS, upsertFighter, removeFighter } from './game/fighters.js';
-import { finalizeMap } from './game/map.js';
+import { finalizeMap, buildDefaultMap } from './game/map.js';
 import { runtime } from './game/state.js';
 
 const nowIso = () => new Date().toISOString();
@@ -114,6 +114,15 @@ export function adminRoutes() {
     } catch (err) { console.error('[admin/map/get]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
   });
 
+  // Carte par défaut (modèle de départ pour l'éditeur)
+  r.get('/defaultmap', async (_req, res) => {
+    try {
+      const m = buildDefaultMap();
+      res.json({ map: { name: m.name, data: { world: m.world, walls: m.walls,
+        bushes: m.bushes, crates: m.crates.map(c => ({ x: c.x, y: c.y, cubes: c.cubes })) } } });
+    } catch (err) { console.error('[admin/defaultmap]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
   r.post('/maps', async (req, res) => {
     try {
       const name = String(req.body?.map?.name || '').trim().slice(0, 32) || 'Carte';
@@ -157,6 +166,38 @@ export function adminRoutes() {
       runtime.refreshMaps();
       res.json({ ok: true });
     } catch (err) { console.error('[admin/map/del]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  // ================= NEWS =================
+  r.get('/news', async (_req, res) => {
+    try {
+      const rows = await db.query('SELECT id, title, body, author, created_at FROM news ORDER BY id DESC LIMIT 50');
+      res.json({ news: rows });
+    } catch (err) { console.error('[admin/news]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/news', async (req, res) => {
+    try {
+      const title = String(req.body?.title || '').trim().slice(0, 64);
+      const body = String(req.body?.body || '').trim().slice(0, 2000);
+      if (!title) return res.status(400).json({ error: 'BAD_TITLE' });
+      const ins = await db.query(
+        'INSERT INTO news (title, body, author, created_at) VALUES (?,?,?,?) RETURNING id',
+        [title, body, String(req.user.uname || '').slice(0, 16), nowIso()]);
+      const n = { id: ins[0].id, title, body, author: req.user.uname, created_at: nowIso() };
+      // Notification en direct à tous les clients connectés
+      try { runtime.broadcastNews(n); } catch {}
+      res.json({ ok: true, news: n });
+    } catch (err) { console.error('[admin/news/post]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/news/:id/delete', async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'BAD_ID' });
+      await db.query('DELETE FROM news WHERE id = ?', [id]);
+      res.json({ ok: true });
+    } catch (err) { console.error('[admin/news/del]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
   });
 
   return r;

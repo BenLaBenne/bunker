@@ -1,5 +1,6 @@
 // src/ui/HUD.js — Interface de jeu en DOM (au-dessus du canvas) : barre de vie,
-// munitions, cubes, super, compte à rebours zone, kill feed, bannières, écran de fin.
+// munitions, cubes, super, compte à rebours zone, kill feed, bannières, écran de
+// fin, SCORES selon le mode (DM / TDM), réapparition, EMOTES et TAG au sol.
 // Boutons TIR / SUPER = joysticks façon BrawlStars (knob qui suit le doigt/souris).
 export class HUD {
   constructor(root, cb) {
@@ -8,7 +9,9 @@ export class HUD {
     root.innerHTML = `
       <div id="hud-top">
         <div class="hud-chip" id="alive-badge"><b id="alive-n">10</b><span>VIVANTS</span></div>
+        <div class="hud-chip score-chip" id="score-chip" hidden><b id="score-mine">0</b><span id="score-lbl">KILLS</span><b id="score-their">0</b></div>
         <div class="hud-chip" id="zone-chip"><b id="zone-txt">—</b><span id="zone-lbl">ZONE</span></div>
+        <div class="hud-chip kills-chip" id="kills-chip" hidden><b id="kills-n">0</b><span>KILLS</span></div>
       </div>
       <div id="killfeed"></div>
       <div id="hud-bottom">
@@ -18,6 +21,14 @@ export class HUD {
           <div id="ammo-pips"></div>
           <div id="cubes-chip"><b id="cube-n">0</b><span>CUBES</span></div>
         </div>
+      </div>
+      <div id="respawn-banner" hidden><b>RÉAPPARITION DANS</b><span id="respawn-s">3</span></div>
+      <div id="emote-bar" hidden>
+        <button class="emote-btn" data-em="0"><i></i></button>
+        <button class="emote-btn" data-em="1"><i></i></button>
+        <button class="emote-btn" data-em="2"><i></i></button>
+        <button class="emote-btn" data-em="3"><i></i></button>
+        <button id="tag-btn" title="Tag au sol (T)"><span>TAG</span></button>
       </div>
       <div id="pc-hint"></div>
       <button id="super-btn"><i id="super-fill"></i><span>SUPER</span><i id="super-knob"></i></button>
@@ -44,6 +55,8 @@ export class HUD {
     const $ = (id) => root.querySelector('#' + id);
     this.el = {
       aliveN: $('alive-n'), zoneTxt: $('zone-txt'), zoneLbl: $('zone-lbl'),
+      scoreChip: $('score-chip'), scoreMine: $('score-mine'), scoreLbl: $('score-lbl'),
+      scoreTheir: $('score-their'), killsChip: $('kills-chip'), killsN: $('kills-n'),
       hpFill: $('hp-fill'), hpText: $('hp-text'), ammo: $('ammo-pips'),
       cubeN: $('cube-n'), superBtn: $('super-btn'), superFill: $('super-fill'),
       fireBtn: $('fire-btn'), fireKnob: $('fire-knob'), superKnob: $('super-knob'),
@@ -52,6 +65,8 @@ export class HUD {
       banner: $('banner'), bannerTxt: $('banner-txt'), bannerSub: $('banner-sub'),
       killfeed: $('killfeed'), specBar: $('spec-bar'), specName: $('spec-name'),
       specPrev: $('spec-prev'), specNext: $('spec-next'),
+      respawnBanner: $('respawn-banner'), respawnS: $('respawn-s'),
+      emoteBar: $('emote-bar'), tagBtn: $('tag-btn'),
       endScreen: $('end-screen'), endTitle: $('end-title'), endRank: $('end-rank'),
       endGains: $('end-gains'), endUnlock: $('end-unlock'), endList: $('end-list'),
       quitBtn: $('btn-quit-match'), contBtn: $('btn-continue'),
@@ -63,12 +78,24 @@ export class HUD {
     this._ammoN = 0;
     this._ammoV = '';
     this._fighterId = '';
+    this._modeKey = 'solo';
 
     // Boutons tactiles/souris : la logique joystick est gérée par Controls.attachButton
     this.el.quitBtn.addEventListener('click', () => cb.onQuit());
     this.el.contBtn.addEventListener('click', () => cb.onContinue());
     if (this.el.specPrev) this.el.specPrev.addEventListener('click', () => cb.onSpecPrev && cb.onSpecPrev());
     if (this.el.specNext) this.el.specNext.addEventListener('click', () => cb.onSpecNext && cb.onSpecNext());
+    // Emotes (barre) + tag
+    for (const btn of root.querySelectorAll('.emote-btn')) {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        cb.onEmote && cb.onEmote(Number(btn.dataset.em));
+      });
+    }
+    this.el.tagBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      cb.onTag && cb.onTag();
+    });
   }
 
   /** Connecte les boutons TIR / SUPER au système de joysticks. */
@@ -88,6 +115,30 @@ export class HUD {
 
   setHint(txt) { this.el.pcHint.textContent = txt || ''; this.el.pcHint.hidden = !txt; }
 
+  /** Configure les chips selon le mode (scores DM/TDM, équipes duo/trio…). */
+  setMode(mode) {
+    this._modeKey = mode.key;
+    const isDm = mode.key === 'dm';
+    const isTdm = mode.key === 'tdm';
+    this.el.scoreChip.hidden = !isDm && !isTdm;
+    this.el.scoreLbl.textContent = isDm ? 'KILLS' : (isTdm ? 'ÉQUIPE' : 'KILLS');
+    this.el.killsChip.hidden = !isDm;
+    this.el.emoteBar.hidden = false;
+  }
+
+  /** Emotes équipées : noms affichés dans les 4 slots (+ TAG). */
+  setEmotes(list) {
+    const NAMES = { thumb: 'Pouce', laugh: 'LOL', gg: 'GG', angry: 'Grr',
+      cry: 'Snif', heart: 'Coeur', zzz: 'Zzz', hi: 'Salut' };
+    const btns = this.root.querySelectorAll('.emote-btn');
+    btns.forEach((btn, i) => {
+      const id = list && list[i];
+      btn.classList.toggle('empty', !id);
+      btn.innerHTML = id ? (NAMES[id] || id) : '—';
+      btn.disabled = !id;
+    });
+  }
+
   setFighter(F) {
     if (!F || this._fighterId === F.id) return;
     this._fighterId = F.id;
@@ -98,11 +149,31 @@ export class HUD {
   }
 
   setAlive(n) { this.el.aliveN.textContent = n; }
+  setTeamsAlive(n) { this.el.aliveN.textContent = n; }
+
+  /** Scores DM ([mesKills, meilleur]) / TDM ([mon équipe, adverse]). */
+  setScore(sc, mode) {
+    this.el.scoreMine.textContent = sc[0];
+    this.el.scoreTheir.textContent = sc[1];
+    this.el.scoreMine.classList.toggle('lead', sc[0] >= sc[1]);
+    if (mode === 'tdm' && sc[0] >= 20) this.el.scoreMine.classList.add('win-close');
+    if (mode === 'dm') this.el.killsN.textContent = sc[0];
+  }
+
+  setKills(n) { if (this._modeKey !== 'dm') this.el.killsN.textContent = n; }
 
   setZone(txt, urgent) {
     this.el.zoneTxt.textContent = txt;
     this.el.zoneLbl.textContent = urgent ? 'RADIUM !' : 'ZONE';
     this.el.zoneTxt.classList.toggle('urgent', !!urgent);
+  }
+
+  /** Bandeau de réapparition (DM / TDM). null → caché. */
+  respawn(sec) {
+    this.el.respawnBanner.hidden = sec === null || sec === undefined;
+    if (sec !== null && sec !== undefined) {
+      this.el.respawnS.textContent = (Math.round(sec * 10) / 10).toFixed(1);
+    }
   }
 
   setSelf(hp, mhp, ammo, ammoT, reloadS, cubes, chg, ammoMax = 3) {
@@ -122,7 +193,7 @@ export class HUD {
       this.el.ammo.innerHTML = html;
     }
     this.el.cubeN.textContent = cubes;
-    this.el.superFill.style.width = Math.round(chg * 100) + '%';
+    this.el.superFill.style.setProperty('--p', Math.round(chg * 100) + '%');
     this.el.superBtn.classList.toggle('ready', chg >= 1);
   }
 
@@ -154,14 +225,14 @@ export class HUD {
   showEnd(results, youId, gains, newTrophies) {
     const me = results.find(r => r.id === youId);
     const win = me && me.rank === 1;
-    this.el.endTitle.textContent = win ? 'VICTOIRE !' : 'ÉLIMINÉ';
+    this.el.endTitle.textContent = win ? 'VICTOIRE !' : 'DÉFAITE';
     this.el.endTitle.className = win ? 'win' : 'lose';
     this.el.endRank.textContent = me ? `Rang #${me.rank} sur ${results.length}` : '';
     this.el.endRank.className = win ? 'win' : 'lose';
     this.el.endGains.textContent = gains
       ? `${gains.trophies >= 0 ? '+' : ''}${gains.trophies} trophées   +${gains.coins} pièces   +${gains.xp} xp` : '';
     if (typeof newTrophies === 'number') {
-      this.el.endGains.textContent += `   ·  total : ${newTrophies} 🏆`;
+      this.el.endGains.textContent += `   ·  total : ${newTrophies} trophées`;
     }
     this.el.endList.innerHTML = results.map(r => {
       const mine = r.id === youId;

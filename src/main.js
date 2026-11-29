@@ -1,9 +1,12 @@
 // src/main.js — Boot : Pixi, écrans, réseau, scène de jeu. Point d'entrée unique.
-// Route des Trophées + sélection du fighter avant le départ de la partie.
+// Route des Trophées + sélection du fighter, choix du MODE, BOUTIQUE, NEWS,
+// AMIS/PARTY, emotes & tags en match.
 import { api } from './api.js';
 import { Net } from './net.js';
 import { Menu } from './ui/Menu.js';
 import { Admin } from './ui/Admin.js';
+import { Shop } from './ui/Shop.js';
+import { Social } from './ui/Social.js';
 import { HUD } from './ui/HUD.js';
 import { Renderer } from './game/Renderer.js';
 import { makeTextures } from './game/textures.js';
@@ -31,7 +34,7 @@ async function boot() {
   // ---- Pixi ----
   const app = new PIXI.Application();
   await app.init({
-    background: 0x16191f,
+    background: 0x14171d,
     antialias: false,
     resolution: settings.quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     autoDensity: true,
@@ -55,7 +58,9 @@ async function boot() {
     onQuit: () => leaveMatch(),
     onContinue: () => finishMatch(),
     onSpecPrev: () => scene && scene.spectateCycle(-1),
-    onSpecNext: () => scene && scene.spectateCycle(1)
+    onSpecNext: () => scene && scene.spectateCycle(1),
+    onEmote: (i) => scene && scene.sendEmote(i),
+    onTag: () => scene && scene.sendTag()
   });
   hud.attachControls(controls);
   const scene = new GameScene(app, renderer, fx, hud, controls, net, settings);
@@ -64,6 +69,8 @@ async function boot() {
   let fightersData = null;          // route des Trophées (fighters + déblocages)
   let queued = false;
   let matchActive = false;
+  let lastNewsId = Number(localStorage.getItem('bk_news_last') || 0);
+  let newsCount = 0;
 
   function applyMode() {
     controls.setMode(resolveMode(settings.controls), isTouch);
@@ -72,8 +79,8 @@ async function boot() {
     if (scene && scene.active) {
       hud.setMobile(controls.isTouch);
       hud.setHint(!controls.isTouch ? (controls.mode === 'mouse'
-        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER'
-        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER')
+        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · 1-4 = EMOTE · T = TAG'
+        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · T = TAG')
         : '');
     }
   }
@@ -84,6 +91,24 @@ async function boot() {
       menu.setFighters(fightersData);
       return fightersData;
     } catch { return null; }
+  }
+
+  // ---- News : compteur de non-lues ----
+  async function refreshNewsBadge() {
+    try {
+      const { news } = await api.news();
+      newsCount = news.filter(n => n.id > lastNewsId).length;
+      menu.setNewsBadge(newsCount);
+      return news;
+    } catch { return []; }
+  }
+  function markNewsRead(latestId) {
+    if (latestId && latestId > lastNewsId) {
+      lastNewsId = latestId;
+      localStorage.setItem('bk_news_last', String(latestId));
+      newsCount = 0;
+      menu.setNewsBadge(0);
+    }
   }
 
   const menu = new Menu({
@@ -100,9 +125,10 @@ async function boot() {
         applyQuality();
       }
       refreshFighters();
+      refreshNewsBadge();
       menu.toast(`Bienvenue ${user.uname} !`);
     },
-    onPlay: () => startQueue(),
+    onPlay: (mode) => startQueue(mode),
     onTrophies: async () => {
       await refreshFighters();
       menu.renderTrophies();
@@ -119,6 +145,13 @@ async function boot() {
       menu.showAuth();
     },
     onAdmin: () => admin.open(),
+    onShop: () => { shop.open(); },
+    onNews: async () => {
+      await social.open('news');
+      const news = await refreshNewsBadge();
+      if (news.length) markNewsRead(Math.max(...news.map(n => n.id)));
+    },
+    onFriends: () => { social.open('friends'); },
     onCancelQueue: () => { net.leave(); menu.showMain(); },
     onSettings: (s) => {
       Object.assign(settings, s);
@@ -132,10 +165,25 @@ async function boot() {
   });
   menu.applySettings(settings);
 
-  // ---- Panneau admin (is_admin = 1) : users, fighters, cartes + éditeur ----
+  // ---- Panneau admin (is_admin = 1) ----
   const admin = new Admin({
     toast: (m) => menu.toast(m),
     onExit: () => menu.showMain()
+  });
+
+  // ---- Boutique ----
+  const shop = new Shop({
+    toast: (m) => menu.toast(m),
+    onExit: () => menu.showMain(),
+    onEquipped: () => { /* les cosmétiques partent avec le prochain match */ }
+  });
+
+  // ---- News & Amis (party) ----
+  const social = new Social({
+    toast: (m) => menu.toast(m),
+    onExit: () => menu.showMain(),
+    net,
+    get user() { return user; }
   });
 
   function applyQuality() {
@@ -145,6 +193,10 @@ async function boot() {
       app.renderer.resize(window.innerWidth, window.innerHeight);
     }
   }
+
+  // ---- Clavier PC : emotes (1-4) + tag (T) ----
+  controls.onEmote = (i) => scene && scene.sendEmote(i);
+  controls.onTag = () => scene && scene.sendTag();
 
   // ---- Boucle ----
   app.ticker.add((t) => {
@@ -158,10 +210,18 @@ async function boot() {
 
   // ---- Réseau ----
   net.onMsg('lobby', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
+  net.onMsg('queued', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
   net.onMsg('fighter_ok', (m) => { /* confirmation serveur du fighter choisi */ });
   net.onMsg('fighter_err', () => {
     menu.toast('Fighter verrouillé — gagne des trophées pour le débloquer !');
     if (fightersData && user) { net.setFighter(user.fighter || 'ranger'); }
+  });
+  net.onMsg('news', (m) => {
+    // Notification en direct d'une nouvelle news
+    newsCount++;
+    menu.setNewsBadge(newsCount);
+    menu.toast('NEWS : ' + (m.n && m.n.title ? m.n.title : 'nouvelle annonce'), 4200);
+    sfx.play('cube');
   });
   net.onMsg('match', (m) => {
     queued = false;
@@ -170,6 +230,7 @@ async function boot() {
     menu.showMain();
     $('screen-main').hidden = true;
     scene.start(m);
+    hud.setEmotes(net.emotes || [], null);
   });
   net.onMsg('auth_err', () => {
     net.close();
@@ -201,12 +262,13 @@ async function boot() {
     }
   }
 
-  async function startQueue() {
+  async function startQueue(mode = 'solo') {
     menu.showQueue(0, 1);           // sélection du fighter AVANT le départ
     await ensureConnected();
     if (!net.open) { menu.showMain(); return; }
     queued = true;
-    net.queue(menu.selectedFighter);
+    net.emotes = (user && user.emotes) || [];
+    net.queue(menu.selectedFighter, mode);
   }
 
   function leaveMatch() {
@@ -233,10 +295,8 @@ async function boot() {
       const news = data.fighters.filter(f => data.unlocked.includes(f.id) && !prev.includes(f.id));
       if (news.length) menu.toast('NOUVEAU FIGHTER DÉBLOQUÉ : ' + news.map(f => f.name).join(' · '), 4200);
     }
+    refreshNewsBadge();
   }
-
-  // Nouveau fighter débloqué (fin de match, depuis la scène)
-  scene.onUnlocked = () => {};
 
   // ---- Boot auth ----
   try {
@@ -245,6 +305,7 @@ async function boot() {
     menu.setUser(u);
     menu.showMain();
     refreshFighters();
+    refreshNewsBadge();
     if (u.settings && Object.keys(u.settings).length) {
       Object.assign(settings, u.settings);
       menu.applySettings(settings);
@@ -264,5 +325,5 @@ async function boot() {
 boot().catch(err => {
   console.error(err);
   document.body.insertAdjacentHTML('beforeend',
-    '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;background:#16191f;font-family:Arial">Erreur de chargement — recharge la page</div>');
+    '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;background:#14171d;font-family:Arial">Erreur de chargement — recharge la page</div>');
 });

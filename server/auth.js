@@ -72,16 +72,21 @@ export function requireAuth(req, res, next) {
   next();
 }
 
-/** Profil public (aucun hash). Le champ settings conserve les paramètres du client. */
+/** Profil public (aucun hash). `settings` conserve les paramètres du client,
+ *  `skin`/`tag`/`emotes` les cosmétiques équipés de la boutique. */
 export function publicUser(u) {
   if (!u) return null;
   let settings = {};
   try { settings = typeof u.settings === 'string' ? JSON.parse(u.settings || '{}') : (u.settings || {}); } catch {}
+  let emotes = [];
+  try { emotes = typeof u.emotes === 'string' ? JSON.parse(u.emotes || '[]') : (u.emotes || []); } catch {}
   return {
     id: u.id, uname: u.uname, is_admin: !!u.is_admin,
     level: u.level || 1, xp: u.xp || 0, trophies: u.trophies || 0,
     fighter: u.fighter || 'ranger',
     wins: u.wins || 0, kills: u.kills || 0, deaths: u.deaths || 0, matches: u.matches || 0,
-    coins: u.coins || 0, settings
+    coins: u.coins || 0, settings,
+    skin: String(u.skin || 'default'), tag: String(u.tag || ''),
+    emotes: Array.isArray(emotes) ? emotes.slice(0, 4) : []
   };
 }

@@ -65,9 +65,32 @@ export function schemaStatements(dialect) {
     `id SERIAL PRIMARY KEY, name VARCHAR(32) NOT NULL, data TEXT NOT NULL,
      published SMALLINT DEFAULT 0, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ`);
 
+  // ---- Boutique : skins/emotes/tags + dessins personnalisés (éditeur pixel) ----
+  T('drawings',
+    `id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, kind TEXT NOT NULL,
+     name TEXT DEFAULT '', data TEXT NOT NULL, created_at TEXT`,
+    `id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, kind VARCHAR(8) NOT NULL,
+     name VARCHAR(24) DEFAULT '', data TEXT NOT NULL, created_at TIMESTAMPTZ`);
+
+  // ---- News (posts admin, notifications pour tous) ----
+  T('news',
+    `id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT DEFAULT '',
+     author TEXT DEFAULT '', created_at TEXT`,
+    `id SERIAL PRIMARY KEY, title VARCHAR(64) NOT NULL, body TEXT DEFAULT '',
+     author VARCHAR(16) DEFAULT '', created_at TIMESTAMPTZ`);
+
+  // ---- Amis (statut : pending = demande émise par user_id, accepted) ----
+  T('friends',
+    `user_id INTEGER, friend_id INTEGER, status TEXT DEFAULT 'pending', created_at TEXT,
+     PRIMARY KEY (user_id, friend_id)`,
+    `user_id INTEGER, friend_id INTEGER, status VARCHAR(12) DEFAULT 'pending', created_at TIMESTAMPTZ,
+     PRIMARY KEY (user_id, friend_id)`);
+
   S.push('CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);');
   S.push('CREATE INDEX IF NOT EXISTS idx_users_trophies ON users(trophies);');
   S.push('CREATE INDEX IF NOT EXISTS idx_maps_published ON maps(published);');
+  S.push('CREATE INDEX IF NOT EXISTS idx_drawings_user ON drawings(user_id);');
+  S.push('CREATE INDEX IF NOT EXISTS idx_friends_friend ON friends(friend_id);');
   return S;
 }
 
@@ -110,6 +133,11 @@ export async function migrateColumns(db) {
     ['users', 'coins', 'INTEGER DEFAULT 500', 'INTEGER DEFAULT 500'],
     ['users', 'settings', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
     ['users', 'lang', "VARCHAR(4) DEFAULT 'fr'", "TEXT DEFAULT 'fr'"],
+    // users — cosmétiques boutique (skin équipé, tag au sol, emotes, inventaire)
+    ['users', 'skin', "VARCHAR(32) DEFAULT 'default'", "TEXT DEFAULT 'default'"],
+    ['users', 'tag', "VARCHAR(32) DEFAULT ''", "TEXT DEFAULT ''"],
+    ['users', 'emotes', "TEXT DEFAULT '[]'", "TEXT DEFAULT '[]'"],
+    ['users', 'inventory', "TEXT DEFAULT '[]'", "TEXT DEFAULT '[]'"],
     // sessions
     ['sessions', 'created_at', 'TIMESTAMPTZ', 'TEXT'],
     ['sessions', 'expires_at', 'TIMESTAMPTZ', 'TEXT'],
@@ -148,7 +176,11 @@ export async function migrateColumns(db) {
     ['maps', 'data', 'TEXT', 'TEXT'],
     ['maps', 'published', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
     ['maps', 'created_at', 'TIMESTAMPTZ', 'TEXT'],
-    ['maps', 'updated_at', 'TIMESTAMPTZ', 'TEXT']
+    ['maps', 'updated_at', 'TIMESTAMPTZ', 'TEXT'],
+    // drawings (boutique : skins/tags dessinés par les joueurs)
+    ['drawings', 'name', "VARCHAR(24) DEFAULT ''", "TEXT DEFAULT ''"],
+    ['drawings', 'data', 'TEXT', 'TEXT'],
+    ['drawings', 'created_at', 'TIMESTAMPTZ', 'TEXT']
   ];
   for (const [t, c, pg, sq] of COLS) {
     try {

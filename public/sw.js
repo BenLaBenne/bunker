@@ -1,6 +1,6 @@
 // public/sw.js — Service Worker : navigation + modules en réseau-first (une
 // mise à jour = visible immédiatement), gros assets en cache-first.
-const VERSION = 'bunker-v5';
+const VERSION = 'bunker-v6';
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/', '/index.html', '/css/app.css', '/vendor/pixi.min.js', '/manifest.webmanifest',

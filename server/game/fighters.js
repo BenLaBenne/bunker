@@ -40,7 +40,7 @@ export const DEFAULT_FIGHTERS = [
     attack: { kind: 'lob', name: 'Grenade', dmg: 620, radius: 95, speed: 640,
       range: 520, cd: 0.7, r: 13 },
     super: { kind: 'lob', name: 'MÉGA-BOMBE', dmg: 1300, radius: 175, speed: 700,
-      range: 720, r: 16, charge: 6000, poison: false,
+      range: 720, r: 16, charge: 6000,
       desc: 'Explosion massive par-dessus les murs' },
     desc: "Bombardier : ses grenades passent au-dessus des murs. Personne n'est à l'abri."
   },
@@ -57,9 +57,11 @@ export const DEFAULT_FIGHTERS = [
     id: 'viper', name: 'VIPER', role: 'Assassin', trophies: 400, color: 0xc46bff,
     hp: 2900, speed: 252, ammo: 3, reload: 1.3, scale: 0.92,
     attack: { kind: 'darts', name: 'Dards venimeux', dmg: 230, pellets: 3, spread: 0.13,
-      speed: 840, range: 560, cd: 0.5, r: 9, poison: { dps: 110, dur: 3 } },
+      speed: 840, range: 560, cd: 0.5, r: 9,
+      effect: { kind: 'poison', dps: 110, dur: 3 } },
     super: { kind: 'lob', name: 'NUÉE TOXIQUE', dmg: 500, radius: 150, speed: 700,
-      range: 640, r: 15, charge: 5600, poison: { dps: 140, dur: 3 },
+      range: 640, r: 15, charge: 5600,
+      effect: { kind: 'poison', dps: 140, dur: 3 },
       desc: 'Bombe à poison : zone contaminée, dégâts continus' },
     desc: "L'assassin la plus rapide du bunker : dards de poison qui rongent la vie."
   }
@@ -70,11 +72,34 @@ export let FIGHTERS = DEFAULT_FIGHTERS.slice();
 
 const ATK_KINDS = ['single', 'shotgun', 'darts', 'lob', 'melee'];
 const SUP_KINDS = ['barrage', 'charge', 'rail', 'lob', 'leap'];
+/** Effets spéciaux applicables aux attaques ET aux supers (panneau admin). */
+export const EFFECT_KINDS = ['poison', 'burn', 'slow', 'stun'];
 const clampN = (v, lo, hi, dflt) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
 };
 const clampI = (v, lo, hi, dflt) => Math.round(clampN(v, lo, hi, dflt));
+
+/** Normalise un effet spécial (`effect` du panneau admin, ou legacy `poison`).
+ *  poison/brûlure : dps + durée · ralenti : % + durée · étourdi : durée. */
+function normalizeEffect(raw) {
+  let e = raw && typeof raw === 'object' ? raw : null;
+  if (!e && raw && typeof raw === 'object') e = raw;
+  if (!e) return null;
+  const kind = String(e.kind || '').toLowerCase();
+  if (!EFFECT_KINDS.includes(kind)) return null;
+  const eff = { kind };
+  if (kind === 'poison' || kind === 'burn') {
+    eff.dps = clampI(e.dps, 10, 400, 110);
+    eff.dur = clampN(e.dur, 1, 6, 3);
+  } else if (kind === 'slow') {
+    eff.pct = clampN(e.pct, 0.1, 0.6, 0.4);
+    eff.dur = clampN(e.dur, 0.5, 5, 2);
+  } else if (kind === 'stun') {
+    eff.dur = clampN(e.dur, 0.3, 1.5, 0.7);
+  }
+  return eff;
+}
 
 /** Couleur en hex `#rrggbb` (accepte int 0x… ou string). */
 export function colorHex(c) {
@@ -139,7 +164,11 @@ function normalizeAttack(a) {
     atk.r = clampI(a.r, 6, 20, 12);
   }
   if (kind === 'darts' && a.poison && typeof a.poison === 'object') {
-    atk.poison = { dps: clampI(a.poison.dps, 10, 400, 110), dur: clampN(a.poison.dur, 1, 6, 3) };
+    atk.effect = { kind: 'poison', dps: clampI(a.poison.dps, 10, 400, 110), dur: clampN(a.poison.dur, 1, 6, 3) };
+  }
+  if (a.effect && typeof a.effect === 'object') {
+    const eff = normalizeEffect(a.effect);
+    if (eff) atk.effect = eff;
   }
   if (kind === 'lob') {
     atk.radius = clampI(a.radius, 60, 260, 95);
@@ -185,8 +214,12 @@ function normalizeSuper(s) {
     sup.range = clampI(s.range, 120, 1400, 720);
     sup.r = clampI(s.r, 8, 22, 16);
     if (s.poison && typeof s.poison === 'object') {
-      sup.poison = { dps: clampI(s.poison.dps, 10, 400, 140), dur: clampN(s.poison.dur, 1, 6, 3) };
+      sup.effect = { kind: 'poison', dps: clampI(s.poison.dps, 10, 400, 140), dur: clampN(s.poison.dur, 1, 6, 3) };
     }
+  }
+  if (s.effect && typeof s.effect === 'object') {
+    const eff = normalizeEffect(s.effect);
+    if (eff) sup.effect = eff;
   }
   if (kind === 'leap') {
     sup.dist = clampI(s.dist, 150, 900, 430);

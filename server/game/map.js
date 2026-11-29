@@ -170,19 +170,39 @@ function blockedAt(x, y, r) {
 }
 export { blockedAt };
 
-/** Déplace un cercle avec glissement le long des murs (mouvement axe par axe). */
+/** Déplace un cercle avec glissement le long des murs — version améliorée :
+ *  sous-pas de 8 px max (aucun tunneling), essai du mouvement complet puis
+ *  axe par axe, affinage par dichotomie pour coller au mur sans le traverser.
+ *  Le même algorithme tourne côté client (physics.js) pour une prédiction exacte. */
 export function moveCircle(x, y, dx, dy, r) {
-  let nx = x + dx;
-  if (blockedAt(nx, y, r)) {
-    nx = x;
-    for (let s = dx; Math.abs(s) > 1; s *= 0.5) { if (!blockedAt(x + s, y, r)) { nx = x + s; break; } }
+  const total = Math.hypot(dx, dy);
+  const steps = Math.max(1, Math.ceil(total / 8));
+  let cx = x, cy = y;
+  for (let i = 0; i < steps; i++) {
+    const sx = dx / steps, sy = dy / steps;
+    // 1) mouvement complet
+    let nx = cx + sx, ny = cy + sy;
+    if (!blockedAt(nx, ny, r)) { cx = nx; cy = ny; continue; }
+    // 2) axe X seul (glissement horizontal)
+    nx = cx + sx;
+    if (blockedAt(nx, cy, r)) {
+      nx = cx;
+      for (let s = sx; Math.abs(s) > 0.5; s *= 0.5) {
+        if (!blockedAt(cx + s, cy, r)) { nx = cx + s; break; }
+      }
+    }
+    // 3) axe Y seul (glissement vertical)
+    ny = cy + sy;
+    if (blockedAt(nx, ny, r)) {
+      ny = cy;
+      for (let s = sy; Math.abs(s) > 0.5; s *= 0.5) {
+        if (!blockedAt(nx, cy + s, r)) { ny = cy + s; break; }
+      }
+    }
+    if (nx === cx && ny === cy) break;         // complètement coincé
+    cx = nx; cy = ny;
   }
-  let ny = y + dy;
-  if (blockedAt(nx, ny, r)) {
-    ny = y;
-    for (let s = dy; Math.abs(s) > 1; s *= 0.5) { if (!blockedAt(nx, y + s, r)) { ny = y + s; break; } }
-  }
-  return [nx, ny];
+  return [cx, cy];
 }
 
 export function pointInBush(x, y) {

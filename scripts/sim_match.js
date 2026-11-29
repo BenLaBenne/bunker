@@ -1,6 +1,6 @@
 // scripts/sim_match.js — Simulation headless : 1 humain factice + 9 bots, jusqu'à la fin.
 import { Match } from '../server/game/Match.js';
-import { CFG } from '../server/game/const.js';
+import { CFG, MODES } from '../server/game/const.js';
 
 const m = new Match(1, [{ userId: 42, uname: 'Tester', isBot: false, human: null }]);
 console.log('unités :', m.units.length, 'crates :', m.crates.length, 'cubes départ :', m.cubes.length);
@@ -8,7 +8,7 @@ console.log('unités :', m.units.length, 'crates :', m.crates.length, 'cubes dé
 const dt = 1 / 30;
 let lastKills = 0, zoneWarned = false;
 let snaps = 0;
-for (let i = 0; i < CFG.MATCH_MAX_S * 30 && m.state !== 'end'; i++) {
+for (let i = 0; i < MODES.solo.timeS * 30 && m.state !== 'end'; i++) {
   // le "joueur" humain bouge et tire vers le centre
   const me = m.units[0];
   if (!me.dead) {
@@ -19,7 +19,7 @@ for (let i = 0; i < CFG.MATCH_MAX_S * 30 && m.state !== 'end'; i++) {
   }
   m.tick(dt);
   if (i % 30 === 0) {
-    const snap = m.snapshot(0);
+    const snap = m.snapshotFor(m.units[0]);
     snaps++;
     if (snap.ev.some(e => e.e === 'kill')) {
       lastKills++;

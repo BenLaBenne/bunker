@@ -1,14 +1,19 @@
-// src/game/GameScene.js — Scène de match côté client : réception des snapshots,
-// prédiction locale du déplacement, interpolation des autres joueurs, extrapolation
-// des balles, joysticks BrawlStars (drag-viser / relâcher-tirer / tap auto-visé),
-// visée intuitive (snap unifié + ligne arrêtée aux murs), spectateur avec
-// CHANGEMENT de joueur observé (boutons ◀ ▶ ou clic sur un joueur).
+// src/game/GameScene.js — Scène de match côté client : réception des snapshots
+// (FILTRÉS PAR VISION côté serveur — buissons façon BrawlStars), prédiction
+// locale du déplacement, interpolation des autres joueurs, extrapolation des
+// balles, joysticks BrawlStars, visée intuitive, spectateur avec changement de
+// joueur observé, MODES (survie / DM / TDM : scores + réapparition), emotes
+// et tags au sol.
 import { moveCircle, losClear, setCollisionMap, setCrates, rayWall } from './physics.js';
 import { sfx } from '../audio.js';
 
 const TAU = Math.PI * 2;
 const clamp01 = v => Math.max(0.25, Math.min(1, v));
 const AIM_SNAP = 0.26;   // cône d'assistance unifié (affiché = tiré)
+
+// Bits de flags du snapshot (miroir de Match.FL)
+const FL_BUSH = 1, FL_READY = 4, FL_POISON = 16, FL_LEAP = 32, FL_DASH = 64,
+      FL_BURN = 128, FL_SLOW = 256, FL_STUN = 512;
 
 export class GameScene {
   constructor(app, renderer, fx, hud, controls, net, settings = {}) {
@@ -48,8 +53,12 @@ export class GameScene {
     this.cfg = msg.cfg;
     this.roster = msg.roster;
     this.youId = msg.you.id;
+    this.modeInfo = msg.mode || { key: 'solo', label: 'SURVIE SOLO', teamSize: 1,
+      respawn: false, killTarget: 0, timeS: 210 };
     this.nameOf = new Map(msg.roster.map(r => [r.id, r.uname]));
     this.colorOf = new Map(msg.roster.map(r => [r.id, msg.colors[r.color % msg.colors.length]]));
+    this.teamOf = new Map(msg.roster.map(r => [r.id, r.team || 0]));
+    this.myTeam = msg.you.team || 0;
     this.fightersById = new Map((msg.fighters || []).map(f => [f.id, f]));
     this.fighterOfId = new Map(msg.roster.map(r => [r.id, r.fighter || 'ranger']));
     this.myF = this.fightersById.get(msg.you.fighter) || this.fightersById.get('ranger') ||
@@ -68,7 +77,8 @@ export class GameScene {
     const [sx, sy] = msg.map.spawns[msg.you.spawn] || [1200, 1200];
     this.self = {
       x: sx, y: sy, px: sx, py: sy, ang: 0,
-      hp: this.myF.hp, mhp: this.myF.hp, ammo: this.myF.ammo, ammoT: 0, chg: 0, cubes: 0
+      hp: this.myF.hp, mhp: this.myF.hp, ammo: this.myF.ammo, ammoT: 0, chg: 0, cubes: 0,
+      kills: 0
     };
     this.serverSelf = { x: sx, y: sy };
 
@@ -87,17 +97,18 @@ export class GameScene {
 
     this.hud.hideEnd();
     this.hud.spectate(null);
+    this.hud.setMode(this.modeInfo);
     this.hud.show();
     this.hud.setControlsMode(this.controls.mode);
     const touch = this.controls.isTouch;
     this.hud.setMobile(touch);
     if (!touch) {
       this.hud.setHint(this.controls.mode === 'mouse'
-        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER'
-        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER');
+        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · 1-4 = EMOTE · T = TAG'
+        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · T = TAG');
     } else this.hud.setHint('');
     this.hud.setFighter(this.myF);
-    this.hud.banner(this.myF.name, this.myF.role + ' — ' + (this.myF.desc || ''), 2200);
+    this.hud.banner(this.modeInfo.label, this.myF.name + ' — ' + (this.myF.role || ''), 2200);
 
     clearInterval(this.inputTimer);
     this.inputTimer = setInterval(() => this.sendInput(), 50);
@@ -139,6 +150,7 @@ export class GameScene {
       m.x = row[1]; m.y = row[2]; m.ang = row[3]; m.hp = row[4]; m.mhp = row[5];
       m.flags = row[6]; m.cubes = row[7]; m.chg = row[8] / 100;
       m.ammo = row[9]; m.cd = row[10] / 100; m.ammoT = row[11] / 100;
+      m.kills = row[12] || 0; m.team = row[13] || 0;
       this.meta.set(row[0], m);
     }
 
@@ -156,15 +168,22 @@ export class GameScene {
     this.rend.updateZone(s.z);
 
     const me = s.p.find(r => r[0] === this.youId);
-    if (me) this.serverSelf = { x: me[1], y: me[2] };
+    if (me) {
+      this.serverSelf = { x: me[1], y: me[2] };
+      this.self.kills = me[12] || 0;
+    }
 
-    // HUD
-    const alive = s.p.filter(r => !(r[6] & 2)).length;
-    this.hud.setAlive(alive);
-    if (this.matchT < this.cfg.zoneStartS) {
+    // HUD — le serveur filtre les unités cachées : le compte VIVANTS vient du header
+    this.hud.setAlive(s.al !== undefined ? s.al : s.p.length);
+    if (s.ta !== undefined) this.hud.setTeamsAlive(s.ta);
+    if (s.sc) this.hud.setScore(s.sc, this.modeInfo.key);
+    // Réapparition (DM / TDM)
+    if (s.rs !== undefined) this.hud.respawn(s.rs);
+    else this.hud.respawn(null);
+    if (this.matchT < (this.cfg.zoneStartS || 0) && this.modeInfo.killTarget === 0) {
       const left = Math.ceil(this.cfg.zoneStartS - this.matchT);
       this.hud.setZone(String(left) + 's', left <= 10);
-    } else {
+    } else if (this.modeInfo.killTarget === 0) {
       this.hud.setZone('FERMETURE', true);
     }
   }
@@ -200,9 +219,10 @@ export class GameScene {
           // agrégation des plombs par victime (1 seul chiffre lisible)
           const k = e.v;
           const agg = (this._dmgAgg ||= new Map());
-          const cur = agg.get(k) || { x: e.x, y: e.y, d: 0, p: false };
+          const cur = agg.get(k) || { x: e.x, y: e.y, d: 0, p: false, burn: false };
           cur.d += e.d; cur.x = e.x; cur.y = e.y;
-          if (e.p) cur.p = true;
+          if (e.p === 1) cur.p = true;
+          if (e.p === 2) cur.burn = true;
           agg.set(k, cur);
           if (mineVictim) { sfx.play('hurt'); this.vibrate(35); }
           break;
@@ -220,14 +240,29 @@ export class GameScene {
             this.controls.spectating = true;      // clic canvas = changer de joueur observé
             this.fx.onDeath(e.x, e.y, this.colorOf.get(this.youId) || 0xffffff);
             sfx.play('hurt');
-            const rank = this.aliveCount() + 1;
-            this.hud.banner('ÉLIMINÉ', `Rang #${rank} — ◀ ▶ pour changer de joueur`, 2600);
-            // spectateur : suit le tueur sinon le premier vivant
-            this.spectateId = e.k && e.k !== this.youId ? e.k : this.firstAliveId();
+            if (this.modeInfo.respawn) {
+              this.hud.banner('ÉLIMINÉ', 'Réapparition…', 1600);
+            } else {
+              const rank = this.teamRankOf(this.youId);
+              this.hud.banner('ÉLIMINÉ', `Rang #${rank} — ◀ ▶ pour changer de joueur`, 2600);
+              // spectateur : suit le tueur sinon le premier vivant
+              this.spectateId = e.k && e.k !== this.youId ? e.k : this.firstAliveId();
+              this.sendSpec();
+            }
           } else if (isMyKill) {
             this.hud.banner('ÉLIMINATION !', vName, 1300);
             this.fx.shake(6);
             this.vibrate([30, 40, 30]);
+          }
+          break;
+        }
+        case 'respawn': {
+          if (e.id === this.youId) {
+            this.dead = false;
+            this.controls.spectating = false;
+            this.hud.respawn(null);
+            this.hud.banner('DE RETOUR AU COMBAT !', '', 1200);
+            sfx.play('win');
           }
           break;
         }
@@ -254,29 +289,46 @@ export class GameScene {
           }
           break;
         }
+        case 'emote': this.rend.showEmote(e.p, e.i); break;
+        case 'tag': {
+          const r = (this.roster || []).find(x => x.id === e.p);
+          if (r) this.rend.addTag(e.x, e.y, r.tag, e.p);
+          break;
+        }
         case 'end': break;
       }
     }
     // dégâts agrégés → chiffres flottants
     if (this._dmgAgg && this._dmgAgg.size) {
-      for (const [v, { x, y, d, p }] of this._dmgAgg) {
+      for (const [v, { x, y, d, p, burn }] of this._dmgAgg) {
         const mineVictim = v === this.youId;
-        this.fx.dmg(x, y, d, p ? 0x8bff6a : mineVictim ? 0xff6a6a : 0xffd23e, d >= 900);
+        this.fx.dmg(x, y, d, burn ? 0xff9d5e : p ? 0x8bff6a : mineVictim ? 0xff6a6a : 0xffd23e, d >= 900);
         this.fx.onHit(x, y, mineVictim);
       }
       this._dmgAgg.clear();
     }
   }
 
+  /** Rang de MON équipe (duo/trio : rang partagé). */
+  teamRankOf(id) {
+    const s = this.snaps[this.snaps.length - 1];
+    if (!s) return 1;
+    const myTeam = this.teamOf.get(id);
+    const teams = new Set();
+    for (const row of s.p) teams.add(this.teamOf.get(row[0]));
+    if (!s.ta || !this.modeInfo.respawn) return (s.ta !== undefined ? s.ta : s.p.length) || 1;
+    return s.ta + 1;
+  }
+
   aliveCount() {
     const s = this.snaps[this.snaps.length - 1];
-    return s ? s.p.filter(r => !(r[6] & 2)).length : 10;
+    return s ? (s.al !== undefined ? s.al : s.p.length) : 10;
   }
 
   firstAliveId() {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return null;
-    const row = s.p.find(r => !(r[6] & 2) && r[0] !== this.youId);
+    const row = s.p.find(r => r[0] !== this.youId);
     return row ? row[0] : null;
   }
 
@@ -284,7 +336,7 @@ export class GameScene {
   spectateList() {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return [];
-    return s.p.filter(r => !(r[6] & 2) && r[0] !== this.youId).map(r => r[0]);
+    return s.p.filter(r => r[0] !== this.youId && this.teamOf.get(r[0]) !== this.myTeam).map(r => r[0]);
   }
 
   /** dir = -1 (◀ précédent) ou +1 (▶ suivant) — boucle parmi les vivants. */
@@ -296,6 +348,7 @@ export class GameScene {
     i = i === -1 ? 0 : (i + dir + list.length) % list.length;
     this.spectateId = list[i];
     this.hud.spectate(this.nameOf.get(this.spectateId) || '?');
+    this.sendSpec();
   }
 
   /** Clic/tap canvas (mode spectateur) : observe l'unité vivante la plus proche. */
@@ -306,7 +359,7 @@ export class GameScene {
     const w = this.rend.screenToWorld(sx, sy);
     let best = null, bd = 120;
     for (const row of s.p) {
-      if ((row[6] & 2) || row[0] === this.youId) continue;
+      if (row[0] === this.youId) continue;
       const d = Math.hypot(row[1] - w.x, row[2] - w.y);
       if (d < bd) { bd = d; best = row[0]; }
     }
@@ -314,7 +367,23 @@ export class GameScene {
       this.spectateId = best;
       this.hud.spectate(this.nameOf.get(best) || '?');
       this._specBannerDone = true;
+      this.sendSpec();
     }
+  }
+
+  /** Informe le serveur du joueur observé (sa vision sert au snapshot). */
+  sendSpec() {
+    if (this.spectateId) this.net.send({ t: 'spec', id: this.spectateId });
+  }
+
+  // ---------- Emotes & tags ----------
+  sendEmote(i) {
+    if (!this.active) return;
+    this.net.send({ t: 'emote', i });
+  }
+  sendTag() {
+    if (!this.active || this.dead) return;
+    this.net.send({ t: 'tag' });
   }
 
   onEnd(m) {
@@ -354,7 +423,9 @@ export class GameScene {
     let aim = this.self.ang;
     this.lastAimTarget = null;
     let aimingSuper = false;
-    if (c.mode === 'mouse') {
+    if (this.dead) {
+      // spectateur : pas de visée
+    } else if (c.mode === 'mouse') {
       aim = c.aimAng;
       const t = this.coneAssist(aim, AIM_SNAP);
       if (t) { aim = t.aim; this.lastAimTarget = t; }
@@ -378,8 +449,9 @@ export class GameScene {
     // ---- Prédiction locale du déplacement ----
     const meRow = s.p.find(r => r[0] === this.youId);
     const selfLeaping = this.leapAnims.has(this.youId);
-    const selfDashing = meRow && (meRow[6] & 64);
-    if (!this.dead && !selfLeaping && !selfDashing) {
+    const selfDashing = meRow && (meRow[6] & FL_DASH);
+    const selfStunned = meRow && (meRow[6] & FL_STUN);
+    if (!this.dead && !selfLeaping && !selfDashing && !selfStunned) {
       const sp = (this.myF.speed || this.cfg.speed || 220) * dt;
       const [nx, ny] = moveCircle(this.self.x, this.self.y, c.move.x * sp, c.move.y * sp, 24);
       this.self.x = nx; this.self.y = ny;
@@ -392,6 +464,12 @@ export class GameScene {
         this.self.x += dx * k; this.self.y += dy * k;
       }
       this.self.px = this.self.x; this.self.py = this.self.y;
+    } else if (meRow) {
+      // étourdi / saut / dash : suit la position serveur
+      if (selfStunned && !selfLeaping) {
+        this.self.x = meRow[1]; this.self.y = meRow[2];
+        this.self.px = this.self.x; this.self.py = this.self.y;
+      }
     }
 
     // ---- Rendu des unités (interpolation des autres + saut) ----
@@ -430,11 +508,12 @@ export class GameScene {
     }
     this.hud.setSelf(this.self.hp, this.self.mhp, this.self.ammo, this.self.ammoT,
       this.myF.reload || 1.5, this.self.cubes, this.self.chg, this.myF.ammo || 3);
+    this.hud.setKills(this.self.kills);
     this.hud.joystick(c.moveJoyState());
     this.hud.aimKnob('attack', c.btnJoyState('attack'));
     this.hud.aimKnob('super', c.btnJoyState('super'));
 
-    if (this.dead && !this.endShown && !this._specBannerDone) {
+    if (this.dead && !this.endShown && !this._specBannerDone && !this.modeInfo.respawn) {
       this._specBannerDone = true;
       this.hud.spectate(this.nameOf.get(this.spectateId));
     }
@@ -549,9 +628,11 @@ export class GameScene {
       }
       if (id === this.youId && !anim) { x = this.self.px; y = this.self.py; }
       states.push({
-        id, x, y, ang: row[3], hp: row[4], mhp: row[5],
-        bush: !!(row[6] & 1), dead: !!(row[6] & 2), chg: row[8] / 100,
-        poisoned: !!(row[6] & 16), leapH
+        id, x, y, ang: row[3], hp: row[4], mhp: row[5], team: row[13] || 0,
+        bush: !!(row[6] & FL_BUSH), chg: row[8] / 100,
+        poisoned: !!(row[6] & FL_POISON), burned: !!(row[6] & FL_BURN),
+        slowed: !!(row[6] & FL_SLOW), stun: !!(row[6] & FL_STUN),
+        leapH, kills: row[12] || 0
       });
     }
     return states;
@@ -565,8 +646,9 @@ export class GameScene {
     let best = null, bd = Infinity, bestAim = 0;
     for (const row of s.p) {
       const id = row[0];
-      if (id === this.youId || (row[6] & 2)) continue;
-      const hidden = (row[6] & 1);
+      if (id === this.youId) continue;
+      if (this.modeInfo.teamSize > 1 && this.teamOf.get(id) === this.myTeam) continue;  // camarade
+      const hidden = (row[6] & FL_BUSH);
       const d = Math.hypot(row[1] - this.self.px, row[2] - this.self.py);
       if (d > range) continue;
       if (hidden && d > this.cfg.bushRevealR) continue;
@@ -592,8 +674,9 @@ export class GameScene {
     let best = null, bestDiff = maxDiff;
     for (const row of s.p) {
       const id = row[0];
-      if (id === this.youId || (row[6] & 2)) continue;
-      const hidden = (row[6] & 1);
+      if (id === this.youId) continue;
+      if (this.modeInfo.teamSize > 1 && this.teamOf.get(id) === this.myTeam) continue;  // camarade
+      const hidden = (row[6] & FL_BUSH);
       const d = Math.hypot(row[1] - this.self.px, row[2] - this.self.py);
       if (d > range) continue;
       if (hidden && d > this.cfg.bushRevealR) continue;
