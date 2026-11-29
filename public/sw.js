@@ -1,13 +1,12 @@
-// public/sw.js — Service Worker : cache des assets statiques, réseau pour l'API/WS.
-// Le multijoueur nécessite une connexion : aucune prétention d'être jouable hors ligne.
-// Stratégie : index + modules /src = NETWORK-FIRST (déployer = mise à jour immédiate
-// pour tous les joueurs), assets lourds (pixi, icônes) = cache-first.
-const VERSION = 'bunker-v3';
+// public/sw.js — Service Worker : navigation + modules en réseau-first (une
+// mise à jour = visible immédiatement), gros assets en cache-first.
+const VERSION = 'bunker-v4';
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/', '/index.html', '/css/app.css', '/vendor/pixi.min.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-512.png'
 ];
+const CACHE_FIRST = ['/vendor/', '/icons/', '/css/'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -28,39 +27,40 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.pathname.startsWith('/api') || url.pathname === '/ws') return;
+  if (url.origin !== location.origin) return;
 
-  // index + code du jeu : network-first (une mise à jour déployée est jouée
-  // immédatement, l'ancienne version ne sert que de secours hors ligne)
-  if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname.startsWith('/src/') || url.pathname === '/css/app.css' || url.pathname === '/manifest.webmanifest') {
+  const cacheFirst = CACHE_FIRST.some(p => url.pathname.startsWith(p));
+  if (cacheFirst) {
     event.respondWith((async () => {
       const cache = await caches.open(STATIC_CACHE);
+      const hit = await cache.match(event.request);
+      if (hit) return hit;
       try {
-        const fresh = await fetch(event.request);
-        if (fresh.ok) cache.put(event.request, fresh.clone());
-        return fresh;
+        const res = await fetch(event.request);
+        if (res.ok) cache.put(event.request, res.clone());
+        return res;
       } catch {
-        return (await cache.match(event.request)) || Response.error();
+        return new Response('', { status: 504 });
       }
     })());
     return;
   }
 
-  // assets lourds invariants : cache-first
+  // réseau-first (/, modules /src, manifest) avec repli cache
   event.respondWith((async () => {
     const cache = await caches.open(STATIC_CACHE);
-    const cached = await cache.match(event.request);
-    if (cached) return cached;
     try {
       const res = await fetch(event.request);
-      if (res.ok && url.origin === self.location.origin) cache.put(event.request, res.clone());
+      if (res.ok) cache.put(event.request, res.clone());
       return res;
     } catch {
-      return cached || Response.error();
+      const hit = await cache.match(event.request);
+      if (hit) return hit;
+      if (event.request.mode === 'navigate') {
+        const idx = await cache.match('/');
+        if (idx) return idx;
+      }
+      return new Response('', { status: 504 });
     }
   })());
-});
-
-// Message du client : nouvelle version → activation immédiate
-self.addEventListener('message', (event) => {
-  if (event.data === 'skip-waiting') self.skipWaiting();
 });

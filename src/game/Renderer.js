@@ -1,0 +1,328 @@
+// src/game/Renderer.js — Rendu Pixi du monde : sol pré-cuit (1 texture), murs
+// vectoriels, buissons au-dessus des unités, sprites groupés par calque.
+// Optimisé mobile : aucun filtre, peu de draw calls, textures générées une fois.
+export class Renderer {
+  constructor(app, tex) {
+    this.app = app;
+    this.tex = tex;
+    this.zoom = 1;
+    this.camX = 1200; this.camY = 1200;
+    this.shakeMag = 0;
+    this.world = new PIXI.Container();
+    this.layers = {
+      floor: new PIXI.Container(),
+      zone: new PIXI.Container(),
+      ground: new PIXI.Container(),   // cubes + caisses
+      walls: new PIXI.Container(),
+      units: new PIXI.Container(),
+      bullets: new PIXI.Container(),
+      bushes: new PIXI.Container(),
+      fx: new PIXI.Container(),
+      aim: new PIXI.Container()
+    };
+    for (const k of Object.keys(this.layers)) this.world.addChild(this.layers[k]);
+    app.stage.addChild(this.world);
+
+    this.unitViews = new Map();
+    this.cubeSprites = [];
+    this.crateSprites = [];
+    this.bulletSprites = new Map();
+    this.zoneG = new PIXI.Graphics();
+    this.aimG = new PIXI.Graphics();
+    this.layers.zone.addChild(this.zoneG);
+    this.layers.aim.addChild(this.aimG);
+    this.wallCount = 0;
+    this.t = 0;
+  }
+
+  // ---------- Construction de la carte ----------
+  buildMap(map, cfg) {
+    this.cfg = cfg;
+    this.map = map;
+    this.W = map.world || 2400;
+
+    // Sol : une seule RenderTexture (murs inclus en vectoriel au-dessus)
+    const g = new PIXI.Graphics();
+    g.rect(0, 0, this.W, this.W).fill(0x22252c);
+    // dalles
+    for (let i = 0; i <= this.W; i += 300) {
+      g.rect(i - 1, 0, 2, this.W).fill({ color: 0x39404d, alpha: 0.10 });
+      g.rect(0, i - 1, this.W, 2).fill({ color: 0x39404d, alpha: 0.10 });
+    }
+    // taches usées (déterministes)
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 70; i++) {
+      const x = rnd() * this.W, y = rnd() * this.W, w = 60 + rnd() * 220, h = 60 + rnd() * 220;
+      g.roundRect(x, y, w, h, 30).fill({ color: rnd() > 0.5 ? 0x171a20 : 0x2c313c, alpha: 0.35 });
+    }
+    // ombres portées des murs
+    for (const [x, y, w, h] of map.walls) {
+      g.roundRect(x + 7, y + 9, w, h, 6).fill({ color: 0x000000, alpha: 0.35 });
+    }
+    const rt = PIXI.RenderTexture.create({ width: this.W, height: this.W, resolution: 0.8 });
+    this.app.renderer.render({ container: g, target: rt, clear: true });
+    g.destroy();
+    this.floorSpr = new PIXI.Sprite(rt);
+    this.layers.floor.addChild(this.floorSpr);
+
+    // Murs vectoriels (nets à tout zoom)
+    const wg = new PIXI.Graphics();
+    for (const [x, y, w, h] of map.walls) {
+      wg.roundRect(x, y, w, h, 5).fill(0x454d5c);
+      wg.roundRect(x, y, w, h, 5).stroke({ width: 3, color: 0x5c6679 });
+      // face inférieure droite plus sombre (relief)
+      if (w > h) wg.rect(x + 2, y + h - 7, w - 4, 5).fill({ color: 0x2c323e, alpha: 0.8 });
+      else wg.rect(x + w - 7, y + 2, 5, h - 4).fill({ color: 0x2c323e, alpha: 0.8 });
+    }
+    this.layers.walls.addChild(wg);
+    this.wallCount = map.walls.length;
+
+    // Buissons (au-dessus des unités)
+    const bg = new PIXI.Graphics();
+    seed = 42;
+    for (const [x, y, w, h] of map.bushes) {
+      bg.roundRect(x + 4, y + 6, w, h, 40).fill({ color: 0x0d1a12, alpha: 0.5 });
+      bg.roundRect(x, y, w, h, 40).fill(0x1c3a28);
+      const n = Math.max(4, Math.floor(w * h / 4200));
+      for (let i = 0; i < n; i++) {
+        const bx = x + 16 + rnd() * (w - 32), by = y + 16 + rnd() * (h - 32);
+        const r = 14 + rnd() * 16;
+        bg.circle(bx, by, r).fill(0x245234);
+        bg.circle(bx - r * 0.3, by - r * 0.3, r * 0.5).fill({ color: 0x397a4c, alpha: 0.7 });
+      }
+    }
+    bg.alpha = 0.94;
+    this.layers.bushes.addChild(bg);
+
+    // Caisses
+    for (const s of this.crateSprites) s.destroy();
+    this.crateSprites = map.crates.map(c => {
+      const s = new PIXI.Sprite(this.tex.crate);
+      s.anchor.set(0.5);
+      s.position.set(c.x, c.y);
+      s.scale.set((26 * 2) / 50);
+      this.layers.ground.addChild(s);
+      return s;
+    });
+
+    for (const s of this.cubeSprites) s.destroy();
+    this.cubeSprites = [];
+    for (const [, v] of this.unitViews) v.container.destroy();
+    this.unitViews.clear();
+    for (const [, s] of this.bulletSprites) s.destroy();
+    this.bulletSprites.clear();
+    this.aimG.clear();
+    this.zoneG.clear();
+  }
+
+  setRoster(roster, colors, youId) {
+    for (const [, v] of this.unitViews) v.container.destroy();
+    this.unitViews.clear();
+    this.youId = youId;
+    for (const r of roster) {
+      const c = new PIXI.Container();
+      const shadow = new PIXI.Sprite(this.tex.shadow);
+      shadow.anchor.set(0.5); shadow.position.set(0, 18); shadow.scale.set(1.1);
+      const body = new PIXI.Sprite(this.tex.body);
+      body.anchor.set(0.5); body.tint = colors[r.color % colors.length];
+      const nose = new PIXI.Sprite(this.tex.nose);
+      nose.anchor.set(0, 0.5);
+      const gun = new PIXI.Sprite(this.tex.gun);
+      gun.anchor.set(0, 0.5);
+      const flash = new PIXI.Sprite(this.tex.flash);
+      flash.anchor.set(0.5); flash.alpha = 0; flash.tint = 0xffffff;
+      const ready = new PIXI.Sprite(this.tex.ring);
+      ready.anchor.set(0.5); ready.alpha = 0; ready.tint = 0xffd23e; ready.scale.set(0.7);
+      const base = new PIXI.Sprite(this.tex.ring);
+      base.anchor.set(0.5); base.scale.set(0.9); base.visible = r.id === youId;
+      base.tint = colors[r.color % colors.length]; base.alpha = 0.3;
+      const name = new PIXI.Text({
+        text: r.uname + (r.id === youId ? ' (toi)' : ''),
+        style: { fontFamily: 'Arial, sans-serif', fontSize: 16, fontWeight: 'bold',
+          fill: r.id === youId ? 0xffd23e : 0xffffff, stroke: { color: 0x000000, width: 3 } }
+      });
+      name.anchor.set(0.5); name.y = -42; name.resolution = 2;
+      const hp = new PIXI.Graphics();
+      hp.y = -30;
+      c.addChild(shadow, base, body, gun, nose, flash, ready, hp, name);
+      this.layers.units.addChild(c);
+      this.unitViews.set(r.id, { container: c, body, gun, nose, flash, ready, hp, name,
+        shadow, id: r.id, bot: r.bot, color: colors[r.color % colors.length], flashT: 0, x: -100, y: -100 });
+    }
+  }
+
+  flashUnit(id) {
+    const v = this.unitViews.get(id);
+    if (v) v.flashT = 0.1;
+  }
+
+  // ---------- État par snapshot ----------
+  syncCubes(cbList) {
+    if (cbList.length === this.cubeSprites.length) return;
+    for (const s of this.cubeSprites) s.destroy();
+    this.cubeSprites = cbList.map(([x, y], i) => {
+      const s = new PIXI.Sprite(this.tex.cube);
+      s.anchor.set(0.5);
+      s.position.set(x, y);
+      s.scale.set(1.0);
+      s.phase = i * 0.7;
+      this.layers.ground.addChild(s);
+      return s;
+    });
+  }
+
+  syncCrates(crList) {
+    for (const [id, hp] of crList) {
+      const s = this.crateSprites[id];
+      if (!s) continue;
+      s.visible = hp > 0;
+      s.tint = hp < 600 ? 0x8a8f9c : 0xffffff;
+    }
+  }
+
+  updateZone(z) {
+    if (this._zr === z[2] && this._zt === z[3]) return;
+    this._zr = z[2]; this._zt = z[3];
+    this.zoneG.clear();
+    this.zoneG.circle(1200, 1200, z[2]).stroke({ width: 6, color: 0xff5a3c, alpha: 0.95 });
+    this.zoneG.circle(1200, 1200, z[2]).stroke({ width: 26, color: 0xff5a3c, alpha: 0.14 });
+    if (z[3] === 1) {
+      this.zoneG.circle(1200, 1200, Math.max(10, z[2] - 18)).stroke({ width: 3, color: 0xff8a6c, alpha: 0.5 });
+    }
+  }
+
+  // ---------- Par frame ----------
+  updateUnits(states, dt) {
+    this.t += dt;
+    const you = this.youId;
+    let mePos = null;
+    for (const [, v] of this.unitViews) v.container.visible = false;
+    for (const st of states) {
+      const v = this.unitViews.get(st.id);
+      if (!v) continue;
+      v.container.visible = !st.dead;
+      if (st.dead) continue;
+      v.x = st.x; v.y = st.y;
+      v.container.position.set(st.x, st.y);
+      v.gun.rotation = st.ang;
+      v.nose.rotation = st.ang;
+      v.nose.position.set(Math.cos(st.ang) * 14, Math.sin(st.ang) * 14);
+      v.gun.position.set(Math.cos(st.ang) * 8, Math.sin(st.ang) * 8);
+      // bush : caché si ennemi loin de moi
+      let alpha = 1;
+      if (st.bush) {
+        const me = states.find(s => s.id === you);
+        const near = me && Math.hypot(me.x - st.x, me.y - st.y) < this.cfg.bushRevealR;
+        if (st.id === you) alpha = 0.6;
+        else if (!near) { v.container.visible = false; continue; }
+        else alpha = 0.75;
+      }
+      v.container.alpha = alpha;
+      // flash de dégâts
+      if (st.flash) v.flashT = 0.09;
+      v.flashT = Math.max(0, v.flashT - dt);
+      v.flash.alpha = v.flashT > 0 ? 0.85 : 0;
+      // super prête : anneau pulsant
+      v.ready.alpha = st.chg >= 1 ? 0.5 + 0.4 * Math.sin(this.t * 6) : 0;
+      v.ready.scale.set(0.66 + 0.06 * Math.sin(this.t * 6));
+      // barre de vie
+      v.hp.clear();
+      const wHp = Math.max(0, Math.min(1, st.hp / st.mhp));
+      v.hp.roundRect(-27, 0, 54, 7, 3).fill({ color: 0x10131a, alpha: 0.8 });
+      v.hp.roundRect(-25, 1, 50 * wHp, 5, 2).fill(wHp > 0.5 ? 0x5ede6b : wHp > 0.25 ? 0xffd23e : 0xff5252);
+      v.name.visible = true;
+      if (st.id === you) mePos = st;
+    }
+    // cubes : flottement
+    for (const s of this.cubeSprites) {
+      s.y += Math.sin(this.t * 3 + s.phase) * 0.18;
+      s.rotation = Math.sin(this.t * 1.5 + s.phase) * 0.12;
+    }
+    return mePos;
+  }
+
+  updateBullets(list, dt) {
+    for (const [, s] of this.bulletSprites) s.visible = false;
+    for (const b of list) {
+      let s = this.bulletSprites.get(b.id);
+      if (!s) {
+        s = new PIXI.Sprite(b.kind === 1 ? this.tex.super : this.tex.bullet);
+        s.anchor.set(0.5);
+        this.layers.bullets.addChild(s);
+        this.bulletSprites.set(b.id, s);
+      }
+      s.visible = true;
+      s.position.set(b.x, b.y);
+      s.rotation = b.ang;
+      s.scale.set(b.kind === 1 ? 1.3 : 0.9);
+    }
+    // nettoyage des balles disparues
+    for (const [id, s] of this.bulletSprites) {
+      if (!list.find(b => b.id === id)) { s.destroy(); this.bulletSprites.delete(id); }
+    }
+  }
+
+  pulseZone(dt) { this.zoneG.alpha = 0.72 + 0.28 * Math.sin(this.t * 3.2); }
+
+  /** Cône de visée du joueur (très visible, façon BrawlStars). */
+  setAim(show, sx, sy, ang, spread, range) {
+    this.aimG.clear();
+    if (!show) return;
+    const a0 = ang - spread, a1 = ang + spread;
+    const far = range;
+    const x1 = sx + Math.cos(a0) * far, y1 = sy + Math.sin(a0) * far;
+    const x2 = sx + Math.cos(a1) * far, y2 = sy + Math.sin(a1) * far;
+    const mx = sx + Math.cos(ang) * far * 1.12, my = sy + Math.sin(ang) * far * 1.12;
+    this.aimG.moveTo(sx, sy).lineTo(x1, y1).lineTo(mx, my).lineTo(x2, y2).closePath()
+      .fill({ color: 0xffd23e, alpha: 0.10 });
+    this.aimG.moveTo(sx, sy).lineTo(x1, y1).stroke({ width: 2.5, color: 0xffd23e, alpha: 0.45 });
+    this.aimG.moveTo(sx, sy).lineTo(x2, y2).stroke({ width: 2.5, color: 0xffd23e, alpha: 0.45 });
+    // réticule au bout
+    this.aimG.circle(sx + Math.cos(ang) * far, sy + Math.sin(ang) * far, 9)
+      .stroke({ width: 3, color: 0xffd23e, alpha: 0.8 });
+  }
+
+  /** Visée auto-aide : cerclage de la cible acquise. */
+  highlightTarget(x, y) {
+    this.aimG.circle(x, y, 34).stroke({ width: 4, color: 0xff5a3c, alpha: 0.9 });
+  }
+
+  update(dt, camTarget) {
+    this.t += dt;
+    if (camTarget) {
+      this.camX += (camTarget.x - this.camX) * Math.min(1, dt * 8);
+      this.camY += (camTarget.y - this.camY) * Math.min(1, dt * 8);
+    }
+    this.shakeMag = Math.max(0, this.shakeMag - dt * 22);
+    const w = this.app.renderer.screen.width, h = this.app.renderer.screen.height;
+    const visW = w / this.zoom, visH = h / this.zoom;
+    let cx = this.camX, cy = this.camY;
+    cx = visW >= this.W ? this.W / 2 : Math.max(visW / 2, Math.min(this.W - visW / 2, cx));
+    cy = visH >= this.W ? this.W / 2 : Math.max(visH / 2, Math.min(this.W - visH / 2, cy));
+    const sh = this.shakeMag;
+    const sx = (Math.random() - 0.5) * sh, sy = (Math.random() - 0.5) * sh;
+    this.world.scale.set(this.zoom);
+    this.world.position.set(w / 2 - cx * this.zoom + sx, h / 2 - cy * this.zoom + sy);
+    this.pulseZone(dt);
+  }
+
+  shake(mag) { this.shakeMag = Math.min(26, Math.max(this.shakeMag, mag)); }
+
+  screenToWorld(px, py) {
+    const w = this.app.renderer.screen.width, h = this.app.renderer.screen.height;
+    const shx = 0, shy = 0;
+    return {
+      x: (px - w / 2 - shx) / this.zoom + this.camX,
+      y: (py - h / 2 - shy) / this.zoom + this.camY
+    };
+  }
+
+  resize(w, h) {
+    this.zoom = Math.max(0.3, Math.min(1.35, Math.min(w / 1500, h / 850)));
+  }
+
+  destroyMap() {
+    if (this.floorSpr) { this.floorSpr.texture.destroy(true); this.floorSpr.destroy(); this.floorSpr = null; }
+  }
+}

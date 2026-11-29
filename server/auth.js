@@ -1,25 +1,30 @@
-// server/auth.js — Authentification sécurisée : bcryptjs, sessions en cookie httpOnly
-// (révocables via la table sessions), protection rate-limit, contrôle ban/suspend.
+// server/auth.js — Auth simple : uname + pword, bcryptjs, sessions en BDD
+// (cookie httpOnly bk_session). Compatible avec la base existante.
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { db } from './db/index.js';
 import { env } from './env.js';
-import { now } from './util.js';
 
-export function hashPassword(plain) {
-  return bcrypt.hash(plain, 10);
-}
-export function verifyPassword(plain, hash) {
-  return bcrypt.compare(plain, hash);
-}
-
+const now = () => new Date().toISOString();
 const COOKIE = 'bk_session';
+
+export function hashPassword(plain) { return bcrypt.hash(plain, 10); }
+export function verifyPassword(plain, hash) { return bcrypt.compare(plain, hash); }
+
+/** uname : 3-16 caractères alphanumériques + _ . - */
+export function validateUname(u) {
+  return typeof u === 'string' && /^[a-zA-Z0-9_.\-]{3,16}$/.test(u);
+}
+/** pword : 4-72 caractères, pas vide. */
+export function validatePassword(p) {
+  return typeof p === 'string' && p.length >= 4 && p.length <= 72;
+}
 
 export async function createSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
-  const days = env.SESSION_DAYS;
-  const expires = new Date(Date.now() + days * 86400000).toISOString();
-  await db.query('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?,?,?,?)', [token, userId, now(), expires]);
+  const expires = new Date(Date.now() + env.SESSION_DAYS * 86400000).toISOString();
+  await db.query('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?,?,?,?)',
+    [token, userId, now(), expires]);
   return token;
 }
 
@@ -48,7 +53,7 @@ export function clearSessionCookie(res, req) {
   res.setHeader('Set-Cookie', `${COOKIE}=; ${cookieOptions(req).replace(/Max-Age=\d+/, 'Max-Age=0')}`);
 }
 
-/** Middleware : charge req.user depuis le cookie de session. */
+/** Express middleware : parse le cookie et charge req.user. */
 export async function attachUser(req, _res, next) {
   const cookies = Object.fromEntries(
     String(req.headers.cookie || '').split(';').map(p => {
@@ -57,37 +62,25 @@ export async function attachUser(req, _res, next) {
     }).filter(([k]) => k)
   );
   req.sessionToken = cookies[COOKIE] || null;
-  req.user = await getUserByToken(req.sessionToken);
+  try { req.user = await getUserByToken(req.sessionToken); } catch { req.user = null; }
   next();
 }
 
-/** Middleware : exige une session valide et un compte actif. */
 export function requireAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'AUTH_REQUIRED' });
   if (req.user.banned) return res.status(403).json({ error: 'BANNED' });
-  if (req.user.suspended_until && new Date(req.user.suspended_until) > new Date()) {
-    return res.status(403).json({ error: 'SUSPENDED' });
-  }
   next();
 }
 
-/** Middleware admin : vérifié côté serveur à CHAQUE action privilégiée. */
-export function requireAdmin(req, res, next) {
-  if (!req.user) return res.status(401).json({ error: 'AUTH_REQUIRED' });
-  if (!req.user.is_admin) return res.status(403).json({ error: 'ADMIN_REQUIRED' });
-  next();
-}
-
-/** Profil public d'un utilisateur (jamais de hash ni de champs sensibles). */
+/** Profil public (aucun hash). Le champ settings conserve les paramètres du client. */
 export function publicUser(u) {
   if (!u) return null;
+  let settings = {};
+  try { settings = typeof u.settings === 'string' ? JSON.parse(u.settings || '{}') : (u.settings || {}); } catch {}
   return {
-    id: u.id, uname: u.uname, is_admin: !!u.is_admin, lang: u.lang || 'fr',
-    level: u.level, xp: u.xp, trophies: u.trophies, season_trophies: u.season_trophies,
-    wins: u.wins, kills: u.kills, deaths: u.deaths, tasks_done: u.tasks_done, matches: u.matches,
-    coins: u.coins, cores: u.cores,
-    selected_fighter: u.selected_fighter, selected_skin: u.selected_skin,
-    settings: typeof u.settings === 'string' ? JSON.parse(u.settings || '{}') : (u.settings || {}),
-    banned: !!u.banned, suspended_until: u.suspended_until || null, created_at: u.created_at
+    id: u.id, uname: u.uname, is_admin: !!u.is_admin,
+    level: u.level || 1, xp: u.xp || 0, trophies: u.trophies || 0,
+    wins: u.wins || 0, kills: u.kills || 0, deaths: u.deaths || 0, matches: u.matches || 0,
+    coins: u.coins || 0, settings
   };
 }

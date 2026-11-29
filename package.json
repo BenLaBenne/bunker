@@ -1,15 +1,14 @@
 {
   "name": "bunker",
-  "version": "1.0.0",
-  "description": "BUNKER — jeu survival multijoueur 2D isométrique en PWA (JavaScript natif, serveur autoritaire WebSocket)",
+  "version": "3.0.0",
+  "description": "BUNKER — survival showdown 2D multijoueur (PWA, serveur autoritaire WebSocket, PC + mobile)",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node scripts/test_e2e.js",
-    "icons": "python3 scripts/icons.py",
-    "validate:map": "node scripts/validate_map.js"
+    "sim": "node scripts/sim_match.js"
   },
   "engines": {
     "node": ">=20"

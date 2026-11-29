@@ -1,239 +1,155 @@
-// scripts/test_e2e.js — Test end-to-end : inscription, connexion, session cookie,
-// boutique, amis, clan, pass, quêtes, cadeaux, admin, puis partie WebSocket avec bots.
-// Usage : node scripts/test_e2e.js [baseUrl]
-import { getCookieJar } from './cookie_jar.js';
+// scripts/test_e2e.js — Parcours complet : HTML → santé → inscription → session →
+// WebSocket → file d'attente → match réel (9 bots) → éliminations → fin → stats BDD.
+// Usage : node scripts/test_e2e.js [http://localhost:3210]
+import WebSocket from 'ws';
 
-const BASE = process.argv[2] || 'http://localhost:3000';
-let failures = 0;
-function check(name, cond, extra = '') {
-  if (cond) console.log(`  ✓ ${name}`);
-  else { console.error(`  ✗ ${name} ${extra}`); failures++; }
-}
+const BASE = process.argv[2] || 'http://localhost:3210';
+const results = [];
+const ok = (name, cond, extra = '') => {
+  results.push({ name, pass: !!cond, extra });
+  console.log(`${cond ? '  ✔' : '  ✘'} ${name}${extra ? ' — ' + extra : ''}`);
+  return cond;
+};
 
-const jar1 = getCookieJar();
-const jar2 = getCookieJar();
-const jar3 = getCookieJar();
-
-async function req(jar, method, path, body) {
-  const res = await fetch(BASE + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(jar.header()) },
-    body: body ? JSON.stringify(body) : undefined
-  });
-  jar.absorb(res);
-  let data = {};
-  try { data = await res.json(); } catch { /* empty */ }
-  return { status: res.status, data };
-}
-
-const stamp = Date.now().toString(36);
-const U1 = 'test_a_' + stamp.slice(-4);
-const U2 = 'test_b_' + stamp.slice(-4);
-const U3 = 'test_c_' + stamp.slice(-4);
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const UNAME = 'e2e_' + Math.random().toString(36).slice(2, 8);
+let cookie = '';
 
 async function main() {
-  console.log('== 1. Santé & méta ==');
-  const health = await req(jar1, 'GET', '/api/health');
-  check('health ok', health.status === 200 && health.data.ok);
-  const meta = await req(jar1, 'GET', '/api/meta');
-  check('meta fighters>=5', (meta.data.fighters || []).length >= 5);
-  check('meta maps>=1', (meta.data.maps || []).length >= 1);
-  check('meta sounds>=12', (meta.data.sounds || []).length >= 12);
+  console.log(`\n=== BUNKER e2e — ${BASE} (joueur ${UNAME}) ===\n`);
 
-  console.log('== 2. Auth ==');
-  const badReg = await req(jar1, 'POST', '/api/auth/register', { uname: 'x', pword: 'weak' });
-  check('register rejeté (validation)', badReg.status === 400);
-  const reg1 = await req(jar1, 'POST', '/api/auth/register', { uname: U1, pword: 'Passw0rd123' });
-  check(`register ${U1}`, reg1.status === 200 && reg1.data.user);
-  check('premier inscrit = admin', reg1.data.user.is_admin === true, `is_admin=${reg1.data.user?.is_admin}`);
-  const reg2 = await req(jar2, 'POST', '/api/auth/register', { uname: U2, pword: 'Passw0rd123' });
-  check(`register ${U2}`, reg2.status === 200 && reg2.data.user.is_admin === false);
-  await req(jar3, 'POST', '/api/auth/register', { uname: U3, pword: 'Passw0rd123' });
-  const dup = await req(jar3, 'POST', '/api/auth/register', { uname: U1, pword: 'Passw0rd123' });
-  check('pseudo dupliqué rejeté', dup.status === 409);
-  const me = await req(jar1, 'GET', '/api/me');
-  check('me ok', me.data.user?.uname === U1);
-  const badLogin = await req(jar1, 'POST', '/api/auth/login', { uname: U1, pword: 'wrongpass1' });
-  check('mauvais mot de passe rejeté', badLogin.status === 401);
+  // 1. Page
+  const html = await fetch(BASE + '/');
+  ok('GET / → 200', html.status === 200);
+  const htmlTxt = await html.text();
+  ok('index.html contient le bouton JOUER', htmlTxt.includes('btn-play'));
+  ok('index.html charge /src/main.js', htmlTxt.includes('/src/main.js'));
 
-  console.log('== 3. Sécurité admin ==');
-  const adminDenied = await req(jar2, 'GET', '/api/admin/players');
-  check('route admin refusée pour non-admin', adminDenied.status === 403);
-  const adminOk = await req(jar1, 'GET', '/api/admin/players');
-  check('route admin OK pour admin', adminOk.status === 200 && adminOk.data.players.length >= 3);
+  // 2. Santé
+  const health = await fetch(BASE + '/api/health');
+  ok('GET /api/health', health.status === 200 && (await health.json()).ok === true);
 
-  console.log('== 4. Boutique & monnaies ==');
-  const buy = await req(jar1, 'POST', '/api/shop/buy', { itemId: 'emote_gg' });
-  check('achat emote', buy.status === 200);
-  const inv = await req(jar1, 'GET', '/api/inventory');
-  check('emote dans inventaire', inv.data.items?.some(i => i.type === 'emote' && i.id === 'emote_gg'));
-  const poorBuy = await req(jar2, 'POST', '/api/fighters/buy', { fighterId: 'volt' });
-  check('achat refusé si fonds insuffisants', poorBuy.status === 402, `status=${poorBuy.status}`);
-
-  console.log('== 5. Amis ==');
-  const me2 = await req(jar2, 'GET', '/api/me');
-  const fr = await req(jar1, 'POST', '/api/friends/request', { uname: U2 });
-  check('demande ami envoyée', fr.status === 200);
-  const frList = await req(jar2, 'GET', '/api/friends');
-  check('demande visible', frList.data.requests?.length >= 1);
-  const frAccept = await req(jar2, 'POST', '/api/friends/respond', { requestId: frList.data.requests[0].id, accept: true });
-  check('demande acceptée', frAccept.status === 200);
-  const frFinal = await req(jar1, 'GET', '/api/friends');
-  check('ami dans liste', frFinal.data.friends?.some(f => f.uname === U2));
-
-  console.log('== 6. Clans ==');
-  const clan = await req(jar1, 'POST', '/api/clans', { name: 'TestClan' + stamp.slice(-4), tag: 'TS' + stamp.slice(-2).toUpperCase(), emblem: '☢', color: '#7fff6a' });
-  check('création clan', clan.status === 200, JSON.stringify(clan.data));
-  const mine = await req(jar1, 'GET', '/api/clans/mine');
-  check('clan owner', mine.data.clan?.my_role === 'leader');
-  const chat = await req(jar1, 'POST', `/api/clans/${mine.data.clan.id}/chat`.replace('/api/clans', '/api'), );
-  // le chat passe par ws ou endpoint ; ici simple vérif d'existence du clan
-  const clans = await req(jar2, 'GET', '/api/clans');
-  check('clan listé', clans.data.clans?.some(c => c.name.startsWith('TestClan')));
-
-  console.log('== 7. Maps personnelles (éditeur) ==');
-  const myMap = await req(jar1, 'POST', '/api/maps/mine', { name: 'TestMap' });
-  check('création map perso', myMap.status === 200 && myMap.data.id);
-  const MYMAP = myMap.data.id;
-  const tinyMap = {
-    format: 2, w: 24, h: 16, chronoS: 120,
-    floorGrid: Array.from({ length: 16 }, (_v, y) => (y >= 2 && y < 14 ? 'm'.repeat(22) + '  ' : ' '.repeat(24))),
-    walls: { lines: [], blocks: [] },
-    stations: [{ id: 's1', type: 'generator', x: 6, y: 6, duration: 5, weight: 100, name: 'Gen', name_en: 'Gen' }],
-    spawns: [{ x: 4, y: 4 }, { x: 10, y: 8 }]
-  };
-  const saveMap = await req(jar1, 'PUT', `/api/maps/mine/${MYMAP}`, { name: 'TestMap', data: tinyMap });
-  check('sauvegarde map v2 validée', saveMap.status === 200, JSON.stringify(saveMap.data));
-  const badMap = await req(jar1, 'PUT', `/api/maps/mine/${MYMAP}`, { name: 'BadMap', data: { ...tinyMap, stations: [] } });
-  check('map sans station refusée', badMap.status === 400);
-  const getMap = await req(jar1, 'GET', `/api/maps/mine/${MYMAP}`);
-  check('lecture map perso', getMap.status === 200 && getMap.data.map?.data?.format === 2);
-  const otherGet = await req(jar2, 'GET', `/api/maps/mine/${MYMAP}`);
-  check('map perso inaccessible aux autres', otherGet.status === 404);
-  const delMap = await req(jar1, 'DELETE', `/api/maps/mine/${MYMAP}`);
-  check('suppression map perso', delMap.status === 200);
-
-  console.log('== 8. Partie WebSocket (1 humain + bots) ==');
-  // Accélère le lobby via la config admin (appliquée à chaud)
-  const cfgSet = await req(jar1, 'PUT', '/api/admin/config', {
-    config: { lobbyCountdownS: 2 }
+  // 3. Inscription (uname & pword)
+  const reg = await fetch(BASE + '/api/auth/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uname: UNAME, pword: 'test1234' })
   });
-  check('config appliquée à chaud', cfgSet.status === 200);
-  const match = await runMatch(jar1, U1);
-  check('init reçu (map format 2)', match.gotInit && match.mapFormat === 2);
-  check('bots remplissent à 10', match.rosterSize === 10, `roster=${match.rosterSize}`);
-  check('snapshots reçus', match.snapCount > 20, `count=${match.snapCount}`);
-  check('autres entités visibles', match.othersSeen > 0);
-  check('stations dans snap', match.stationsCount >= 9, `stations=${match.stationsCount}`);
-  check('match terminé', match.ended, `winnerType=${match.winnerType}`);
-  check('vainqueur valide (killer/repair/collapse)', ['killer', 'repair', 'collapse'].includes(match.winnerType));
-  check('résultats envoyés', match.resultsReceived);
+  const regData = await reg.json();
+  ok('POST /api/auth/register', reg.status === 200 && regData.user && regData.user.uname === UNAME,
+    reg.status === 409 ? 'existe déjà — ok pour re-run' : '');
+  const setCookie = reg.headers.get('set-cookie') || '';
+  cookie = setCookie.split(';')[0];
+  ok('cookie de session posé', cookie.includes('bk_session'));
 
-  console.log('== 9. Résultats persistés ==');
-  await new Promise(r => setTimeout(r, 1200));
-  const meAfter = await req(jar1, 'GET', '/api/me');
-  check('matches comptés', meAfter.data.user.matches >= 1, `matches=${meAfter.data.user?.matches}`);
-  check('XP gagnée', meAfter.data.user.xp > 0, `xp=${meAfter.data.user?.xp}`);
-  const matches = await req(jar1, 'GET', '/api/admin/matches');
-  check('match en base', matches.data.matches?.length >= 1);
+  // 4. Profil
+  const me = await fetch(BASE + '/api/me', { headers: { Cookie: cookie } });
+  const meData = await me.json();
+  ok('GET /api/me', me.status === 200 && meData.user && meData.user.uname === UNAME);
 
-  console.log('== 10. Quêtes / Pass / Cadeaux / News ==');
-  const quests = await req(jar1, 'GET', '/api/quests');
-  check('quêtes chargées', quests.data.quests?.length >= 10);
-  const progressQ = quests.data.quests.find(q => q.id === 'd_matches1');
-  check('progression quête matches', progressQ && progressQ.progress >= 1, `progress=${progressQ?.progress}`);
-  const pass = await req(jar1, 'GET', '/api/pass');
-  check('pass 50 niveaux', pass.data.rewards?.length === 50);
-  const claim1 = await req(jar1, 'POST', '/api/pass/claim', { level: 1 });
-  check('claim pass niveau 1', claim1.status === 200 || claim1.status === 403, `status=${claim1.status}`);
-  // cadeau admin → joueur 2
-  const gift = await req(jar1, 'POST', '/api/admin/gifts', { title: 'Gift test', reward_type: 'coins', qty: 55, targets: 'all' });
-  check('création cadeau', gift.status === 200);
-  const gifts2 = await req(jar2, 'GET', '/api/gifts');
-  check('cadeau visible par joueur', gifts2.data.gifts?.some(g => g.title === 'Gift test'));
-  const claimG = await req(jar2, 'POST', '/api/gifts/claim', { giftId: gifts2.data.gifts[0].id });
-  check('cadeau réclamé', claimG.status === 200);
-  const claimG2 = await req(jar2, 'POST', '/api/gifts/claim', { giftId: gifts2.data.gifts[0].id });
-  check('double réclamation refusée', claimG2.status === 409);
-  // news
-  const news = await req(jar1, 'POST', '/api/admin/news', { title: 'Test news', body: 'Contenu', published: true });
-  check('news créée', news.status === 200);
-  const newsList = await req(jar2, 'GET', '/api/news');
-  check('news visible', newsList.data.news?.some(n => n.title === 'Test news'));
-
-  console.log('== 11. Admin logs ==');
-  const logs = await req(jar1, 'GET', '/api/admin/logs');
-  check('logs enregistrés', logs.data.logs?.length >= 2, `logs=${logs.data.logs?.length}`);
-  check('logs contiennent gift+news', logs.data.logs.some(l => l.action === 'gift_create') && logs.data.logs.some(l => l.action === 'news_create'));
-
-  console.log('== 12. Sons admin (synthèse/fichier) ==');
-  const sounds = await req(jar1, 'GET', '/api/admin/sounds');
-  check('sons listés', sounds.data.sounds?.length >= 12);
-  const sndUpd = await req(jar1, 'PUT', `/api/admin/sounds/${sounds.data.sounds[0].id}`, {
-    params: { type: 'sine', freq: 600, freq2: 300, dur: 0.1, vol: 0.5 }
+  // 5. WebSocket
+  const wsUrl = BASE.replace(/^http/, 'ws') + '/ws';
+  const ws = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
+  let matchMsg = null, endMsg = null;
+  const lobbyMsgs = [];
+  const snapshots = [];
+  const events = [];
+  await new Promise((resolve, reject) => {
+    const to = setTimeout(() => reject(new Error('WS open timeout')), 10000);
+    ws.on('open', () => { clearTimeout(to); resolve(); });
+    ws.on('error', reject);
   });
-  check('paramètres son modifiés', sndUpd.status === 200);
-
-  console.log('== 13. Sécurité upload (data URL invalide) ==');
-  const badTex = await req(jar1, 'POST', '/api/admin/textures', { data: 'data:image/png;base64,AAAA', name: 'bad' });
-  check('upload invalide rejeté', badTex.status === 400);
-
-  console.log('');
-  if (failures === 0) {
-    console.log('✅ TOUS LES TESTS PASSENT');
-    process.exit(0);
-  } else {
-    console.error(`❌ ${failures} test(s) en échec`);
-    process.exit(1);
-  }
-}
-
-/* --------- partie WS --------- */
-function runMatch(jar, uname) {
-  return new Promise(async (resolve) => {
-    const res = {
-      gotInit: false, mapFormat: 0, rosterSize: 0, snapCount: 0,
-      othersSeen: 0, stationsCount: 0, ended: false, winnerType: null, resultsReceived: false
-    };
-    // WebSocket avec cookie de session
-    const wsModule = await import('ws');
-    const ws = new wsModule.WebSocket(BASE.replace('http', 'ws') + '/ws', { headers: { Cookie: jar.header()['Cookie'] } });
-    const timeout = setTimeout(() => { console.log('  [ws timeout après 150s]'); ws.close(); resolve(res); }, 150000);
-    let attackTimer = null;
-
-    ws.on('error', (e) => { console.log('  [ws error]', e.message); clearTimeout(timeout); resolve(res); });
+  ws.send(JSON.stringify({ t: 'hello' }));
+  const welcome = await new Promise((resolve, reject) => {
+    const to = setTimeout(() => reject(new Error('welcome timeout')), 8000);
     ws.on('message', (raw) => {
-      let msg;
-      try { msg = JSON.parse(raw.toString()); } catch { return; }
-      if (msg.t === 'init') {
-        res.gotInit = true;
-        res.mapFormat = msg.map?.format || 0;
-        res.rosterSize = (msg.roster || []).length;
-        // dès l'init : attaque en continu + avancée
-        attackTimer = setInterval(() => {
-          ws.send(JSON.stringify({ t: 'input', mx: Math.random() * 2 - 1, my: Math.random() * 2 - 1, attack: true, interact: false, aimX: 1, aimY: 0 }));
-        }, 100);
-      } else if (msg.t === 'snap') {
-        res.snapCount++;
-        res.othersSeen = Math.max(res.othersSeen, (msg.players || []).length);
-        res.stationsCount = (msg.stations || []).length;
-        for (const ev of msg.events || []) {
-          if (ev.type === 'kill' && ev.killerName === uname) res.kills = (res.kills || 0) + 1;
-        }
-      } else if (msg.t === 'match_end') {
-        res.ended = true;
-        res.winnerType = msg.winnerType;
-        res.resultsReceived = !!msg.results;
-        clearInterval(attackTimer);
-        clearTimeout(timeout);
-        ws.close();
-        resolve(res);
-      }
-    });
-    ws.on('open', () => {
-      ws.send(JSON.stringify({ t: 'queue', mapId: 'bunker_a7' }));
+      const m = JSON.parse(raw);
+      if (m.t === 'welcome') { clearTimeout(to); resolve(m); }
+      if (m.t === 'auth_err') { clearTimeout(to); reject(new Error('auth_err')); }
     });
   });
+  ok('WS welcome (auth par cookie)', welcome.uname === UNAME);
+
+  // 6. File d'attente → lobby → match
+  ws.on('message', (raw) => {
+    const m = JSON.parse(raw);
+    if (m.t === 'lobby') lobbyMsgs.push(m);
+    else if (m.t === 'match') matchMsg = m;
+    else if (m.t === 'st') { snapshots.push(m); events.push(...m.ev); }
+    else if (m.t === 'end') endMsg = m;
+  });
+  ws.send(JSON.stringify({ t: 'queue' }));
+  const t0 = Date.now();
+  while (!matchMsg && Date.now() - t0 < 25000) await sleep(200);
+  ok('lobby (compte à rebours)', lobbyMsgs.length >= 1, `${lobbyMsgs.length} messages`);
+  ok('match démarré (bots complètent)', !!matchMsg, `${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  if (!matchMsg) throw new Error('pas de match');
+  ok('roster de 10 combattants', matchMsg.roster.length === 10,
+    `${matchMsg.roster.filter(r => r.bot).length} bots + ${matchMsg.roster.filter(r => !r.bot).length} humain(s)`);
+  ok('carte Bunker (murs + buissons + caisses)', matchMsg.map.walls.length > 30 &&
+    matchMsg.map.bushes.length >= 12 && matchMsg.map.crates.length >= 10,
+    `${matchMsg.map.walls.length} murs, ${matchMsg.map.bushes.length} buissons, ${matchMsg.map.crates.length} caisses`);
+  ok('mes couleurs + spawn reçus', typeof matchMsg.you.id === 'number' && typeof matchMsg.you.spawn === 'number');
+
+  // 7. Jouer : se diriger vers le centre et tirer
+  const meId = matchMsg.you.id;
+  const myUnit = matchMsg.roster.find(r => r.id === meId);
+  console.log(`  → je joue : ${myUnit.uname}, id=${meId}`);
+  let inputTick = 0;
+  const inputTimer = setInterval(() => {
+    inputTick++;
+    const dir = Math.atan2(1200 - 600 * Math.sin(inputTick / 30), 1200 - 600 * Math.cos(inputTick / 30));
+    ws.send(JSON.stringify({
+      t: 'in', mx: Math.cos(dir), my: Math.sin(dir),
+      ax: Math.cos(inputTick / 25), ay: Math.sin(inputTick / 25), s: inputTick % 5 < 3 ? 1 : 0
+    }));
+  }, 50);
+
+  // 8. Attendre la fin de partie (max 180 s)
+  const t1 = Date.now();
+  let zoneShrunkSeen = false;
+  while (!endMsg && Date.now() - t1 < 180000) {
+    await sleep(500);
+    if (!zoneShrunkSeen) {
+      const z = snapshots[snapshots.length - 1]?.z;
+      if (z && z[3] === 1) zoneShrunkSeen = true;
+    }
+  }
+  clearInterval(inputTimer);
+  ok('snapshots reçus en continu', snapshots.length > 200, `${snapshots.length} snapshots`);
+  ok('balles simulées (shots vus)', events.some(e => e.e === 'shot'));
+  ok('dégâts infligés (hits vus)', events.some(e => e.e === 'hit'));
+  ok('zone de radium fermée ou partie éclair', zoneShrunkSeen || ((Date.now() - t1) / 1000) < 45,
+    zoneShrunkSeen ? 'fermeture observée' : 'fin avant ouverture de la zone (kills)');
+  ok('éliminations (kills vus)', events.some(e => e.e === 'kill'),
+    `${events.filter(e => e.e === 'kill').length} kills`);
+  ok('caisses détruites / cubes', events.some(e => e.e === 'crate') || events.some(e => e.e === 'cube'));
+  ok('match terminé (message end)', !!endMsg, `${((Date.now() - t1) / 1000).toFixed(0)}s de jeu`);
+  if (endMsg) {
+    ok('classement complet', endMsg.results.length === 10);
+    ok('mes gains reçus', !!endMsg.you.gains, endMsg.you.gains ?
+      `+${endMsg.you.gains.trophies} trophées +${endMsg.you.gains.coins} pièces +${endMsg.you.gains.xp} xp` : '');
+  }
+
+  // 9. Stats persistées
+  await sleep(800);
+  const me2 = await fetch(BASE + '/api/me', { headers: { Cookie: cookie } });
+  const me2Data = await me2.json();
+  ok('stats mises à jour en BDD', me2Data.user.matches >= 1,
+    `matchs=${me2Data.user.matches} kills=${me2Data.user.kills} trophées=${me2Data.user.trophies}`);
+
+  ws.send(JSON.stringify({ t: 'leave' }));
+  await sleep(300);
+  ws.close();
+
+  // Résumé
+  const fails = results.filter(r => !r.pass);
+  console.log(`\n=== ${results.length - fails.length}/${results.length} OK ===`);
+  if (fails.length) { console.log('ÉCHECS :', fails.map(f => f.name).join(' | ')); process.exit(1); }
+  console.log('E2E TOUT VERT');
+  process.exit(0);
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+main().catch(err => {
+  console.error('\nE2E ERREUR FATALE :', err.message);
+  process.exit(1);
+});

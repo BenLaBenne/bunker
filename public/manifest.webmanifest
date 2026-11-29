@@ -1,13 +1,13 @@
 {
-  "name": "BUNKER — Survival multijoueur",
+  "name": "BUNKER — Survival showdown",
   "short_name": "BUNKER",
-  "description": "Survival multijoueur 2D isométrique : réparez le bunker, survivez à l'intoxication nucléaire.",
+  "description": "Showdown survival 2D façon BrawlStars : 10 combattants, zone de radium, cubes de puissance. PC et mobile.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "landscape",
-  "background_color": "#0b0f0c",
-  "theme_color": "#0b0f0c",
+  "orientation": "any",
+  "background_color": "#0e1015",
+  "theme_color": "#0e1015",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

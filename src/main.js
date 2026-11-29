@@ -1,158 +1,201 @@
-// src/main.js — Point d'entrée client : session → écran auth ou lobby,
-// scène de jeu temps réel, panneau admin, enregistrement du Service Worker.
-import { Screens } from './ui/Screens.js';
-import { GameScene } from './gameplay/GameScene.js';
-import { AdminPanel } from './admin/AdminPanel.js';
-import { NetClient } from './net/NetClient.js';
-import { state, loadSession, loadMeta, loadInventory } from './ui/state.js';
-import { setLang } from './ui/i18n.js';
-import { toast } from './ui/dom.js';
-import { api } from './ui/api.js';
-import { audio } from './audio/AudioManager.js';
+// src/main.js — Boot : Pixi, écrans, réseau, scène de jeu. Point d'entrée unique.
+import { api } from './api.js';
+import { Net } from './net.js';
+import { Menu } from './ui/Menu.js';
+import { HUD } from './ui/HUD.js';
+import { Renderer } from './game/Renderer.js';
+import { makeTextures } from './game/textures.js';
+import { GameScene } from './game/GameScene.js';
+import { Controls } from './game/Controls.js';
+import { FX } from './game/fx.js';
+import { sfx } from './audio.js';
 
-const appRoot = document.getElementById('app');
-let screens = null;
-let adminPanel = null;
-let gameScene = null;
-const net = new NetClient();
-window.__net = net;
+const $ = (id) => document.getElementById(id);
 
-function boot() {
-  const bootScreen = document.getElementById('boot-screen');
-  if (bootScreen) bootScreen.remove();
-}
+async function boot() {
+  // ---- Settings (localStorage + serveur) ----
+  const settings = Object.assign(
+    { controls: 'auto', quality: 'auto', sound: true, vibrate: true },
+    JSON.parse(localStorage.getItem('bunker_settings') || '{}')
+  );
+  const isTouch = ('ontouchstart' in window) && window.matchMedia('(pointer: coarse)').matches;
+  const mobileMode = settings.controls === 'mobile' || (settings.controls === 'auto' && isTouch);
 
-async function showLobby(tab) {
-  if (gameScene) { gameScene = null; }
-  if (adminPanel) { adminPanel = null; }
-  screens = screens || new Screens(appRoot, {
-    onPlay: (opts) => startGame(opts),
-    onAdmin: () => showAdmin(),
-    onLogout: () => { state.user = null; screens.showAuth(); }
+  // ---- Pixi ----
+  const app = new PIXI.Application();
+  await app.init({
+    background: 0x16191f,
+    antialias: false,
+    resolution: settings.quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    autoDensity: true,
+    powerPreference: 'high-performance',
+    resizeTo: window
   });
-  clearRoot();
-  screens.showLobby(tab);
-  applyAudio();
-}
+  $('game').appendChild(app.canvas);
 
-function showAdmin() {
-  clearRoot();
-  adminPanel = new AdminPanel(appRoot, { onExit: () => showLobby('play'), onPlay: (opts) => startGame(opts) });
-  adminPanel.show('players');
-}
+  const tex = makeTextures(app);
+  const renderer = new Renderer(app, tex);
+  const fx = new FX(renderer.layers, tex);
+  renderer.resize(window.innerWidth, window.innerHeight);
 
-function clearRoot() {
-  // détruit les scènes existantes (canvas pixi, overlays)
-  for (const child of [...appRoot.children]) {
-    if (child.id === 'toast-zone') continue;
-    child.remove();
-  }
-}
+  const controls = new Controls();
+  controls.setMobile(mobileMode);
+  controls.bind(app.canvas);
+  sfx.enabled = settings.sound !== false;
 
-async function startGame(opts = {}) {
-  // une seule scène de jeu à la fois : on détruit l'ancienne (contexte WebGL libéré)
-  if (gameScene) { gameScene.destroy(); gameScene = null; }
-  clearRoot();
-  const mapId = opts.mapId || state.currentMapId;
-  gameScene = new GameScene(appRoot, net, {
-    mapId,
-    roomCode: opts.roomCode || null,
-    testMap: opts.test ? { id: mapId } : null,
-    onExit: () => { gameScene = null; showLobby('play'); }
+  const net = new Net();
+  const hud = new HUD($('hud'), {
+    onFire: (down) => { controls.fireButton(down); if (down) scene.flashAim(); },
+    onSuper: () => controls.superButton(),
+    onQuit: () => leaveMatch(),
+    onContinue: () => finishMatch()
   });
-  await loadInventory();
-  gameScene.start();
-}
-
-// Invitations de match via WS (ami → rejoindre la même salle)
-net.on('notify', (msg) => {
-  if (msg.type === 'match_invite') {
-    toast(`🎮 ${msg.from} vous invite en partie — bouton Jouer pour rejoindre`);
-    window.__pendingInvite = msg.roomId;
-    // rejoindre directement si on est sur le lobby
-    if (!gameScene && screens) {
-      startGame({ roomCode: msg.roomId });
+  const scene = new GameScene(app, renderer, fx, hud, controls, net, settings);
+  const menu = new Menu({
+    onSubmit: async (mode, uname, pword) => {
+      const data = mode === 'login' ? await api.login(uname, pword) : await api.register(uname, pword);
+      user = data.user;
+      menu.setUser(user);
+      menu.showMain();
+      if (user.settings && Object.keys(user.settings).length) {
+        Object.assign(settings, user.settings);
+        menu.applySettings(settings);
+        sfx.enabled = settings.sound !== false;
+        const m = settings.controls === 'mobile' || (settings.controls === 'auto' && isTouch);
+        controls.setMobile(m);
+        hud.setMobile(m);
+        applyQuality();
+      }
+      menu.toast(`Bienvenue ${user.uname} !`);
+    },
+    onPlay: () => startQueue(),
+    onLogout: async () => { await api.logout().catch(() => {}); user = null; menu.showAuth(); },
+    onCancelQueue: () => { net.leave(); menu.showMain(); },
+    onSettings: (s) => {
+      Object.assign(settings, s);
+      localStorage.setItem('bunker_settings', JSON.stringify(s));
+      sfx.enabled = s.sound !== false;
+      const m = s.controls === 'mobile' || (s.controls === 'auto' && isTouch);
+      controls.setMobile(m);
+      hud.setMobile(m);
+      applyQuality();
+      api.saveSettings(s).catch(() => {});
+      menu.toast('Paramètres enregistrés');
     }
-  } else if (msg.type === 'friend_request') {
-    toast(`✉ ${msg.from} vous a envoyé une demande d'ami`);
-  } else if (msg.type === 'gift_received') {
-    toast('🎁 Nouveau cadeau disponible !', 'rew');
-    audio.play('notification');
-  } else if (msg.type === 'clan_invite') {
-    toast(`🛡 ${msg.from} vous invite dans le clan ${msg.clan}`);
-  } else if (msg.type === 'profile_updated') {
-    refreshSilently();
-  }
-});
+  });
+  menu.applySettings(settings);
 
-async function refreshSilently() {
-  try {
-    const d = await api.get('/api/me');
-    state.user = d.user;
-  } catch { /* déconnecté */ }
-}
+  let user = null;
+  let queued = false;
+  let matchActive = false;
 
-function applyAudio() {
-  audio.setVolumes(state.settings.master, state.settings.music, state.settings.sfx);
-  audio.setSoundConfig(state.meta?.sounds || []);
-}
-
-async function main() {
-  try {
-    const logged = await loadSession();
-    screens = new Screens(appRoot, {
-      onPlay: (opts) => startGame(opts),
-      onAdmin: () => showAdmin(),
-      onLogout: () => { state.user = null; screens.showAuth(); }
-    });
-    if (logged) {
-      await loadMeta();
-      await loadInventory();
-      audio.setSoundConfig(state.meta?.sounds || []);
-      boot();
-      // reprise d'invitation en attente (retour depuis une notification)
-      const urlParams = new URLSearchParams(location.search);
-      const roomCode = urlParams.get('join');
-      if (roomCode) startGame({ roomCode });
-      else if (location.hash === '#admin' && state.user?.is_admin) showAdmin();
-      else showLobby('play');
-    } else {
-      boot();
-      clearRoot();
-      screens.showAuth();
+  function applyQuality() {
+    const q = settings.quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    if (app.renderer.resolution !== q) {
+      app.renderer.resolution = q;
+      app.renderer.resize(window.innerWidth, window.innerHeight);
     }
-  } catch (err) {
-    console.error(err);
-    boot();
-    toast('Erreur de connexion au serveur', 'error');
   }
 
-  // Service Worker (PWA)
+  // ---- Boucle ----
+  app.ticker.add((t) => {
+    const dt = Math.min(0.05, t.deltaMS / 1000);
+    scene.tick(dt);
+  });
+
+  window.addEventListener('resize', () => {
+    renderer.resize(window.innerWidth, window.innerHeight);
+  });
+
+  // ---- Réseau ----
+  net.onMsg('lobby', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
+  net.onMsg('match', (m) => {
+    queued = false;
+    matchActive = true;
+    menu.hideQueue();
+    menu.showMain();
+    $('screen-main').hidden = true;
+    scene.start(m);
+  });
+  net.onMsg('auth_err', () => {
+    net.close();
+    menu.showAuth('SESSION_EXPIRÉE');
+  });
+  net.onMsg('close', () => {
+    if (matchActive && !scene.endShown) {
+      menu.toast('Connexion perdue');
+      scene.stop();
+      hud.hide();
+      $('screen-main').hidden = false;
+      menu.showMain();
+    }
+    matchActive = false;
+    queued = false;
+  });
+
+  async function ensureConnected() {
+    if (net.open) return;
+    menu.toast('Connexion au serveur…');
+    try {
+      await net.connect(null);
+    } catch (e) {
+      if (e && e.message === 'AUTH') { menu.showAuth('SESSION_EXPIRÉE'); return; }
+      // une seule relance (réveil Render)
+      await new Promise(r => setTimeout(r, 4000));
+      try { await net.connect(null); }
+      catch { menu.showErr('NETWORK'); return; }
+    }
+  }
+
+  async function startQueue() {
+    menu.showQueue(0, 1);
+    await ensureConnected();
+    if (!net.open) { menu.showMain(); return; }
+    queued = true;
+    net.queue();
+  }
+
+  function leaveMatch() {
+    net.leave();
+    finishMatch();
+  }
+
+  function finishMatch() {
+    scene.stop();
+    hud.hideEnd();
+    hud.hide();
+    matchActive = false;
+    $('screen-main').hidden = false;
+    menu.showMain();
+    api.me().then(({ user: u }) => { user = u; menu.setUser(u); }).catch(() => {});
+  }
+
+  // ---- Boot auth ----
+  try {
+    const { user: u } = await api.me();
+    user = u;
+    menu.setUser(u);
+    menu.showMain();
+    if (u.settings && Object.keys(u.settings).length) {
+      Object.assign(settings, u.settings);
+      menu.applySettings(settings);
+      const m = settings.controls === 'mobile' || (settings.controls === 'auto' && isTouch);
+      controls.setMobile(m);
+      hud.setMobile(m);
+      applyQuality();
+    }
+  } catch {
+    menu.showAuth();
+  }
+
+  // PWA
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').then(reg => {
-      reg.addEventListener('updatefound', () => {
-        const nw = reg.installing;
-        nw?.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            toast('🔄 ' + (state.user ? 'Nouvelle version — rechargez' : 'Update available — reload'));
-          }
-        });
-      });
-    }).catch(() => { /* PWA indisponible (http local) */ });
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
-
-  // reconnexion WS → retour lobby si en jeu
-  net.on('open', () => {
-    if (gameScene && !gameScene.snap) { /* initialisation en cours */ }
-  });
-  net.on('close', () => {
-    if (gameScene && !gameScene.ended) toast('🔌 ' + 'Reconnexion…');
-  });
 }
 
-// Empêcher le scroll/zoom mobile parasite
-document.addEventListener('touchmove', (e) => {
-  if (e.touches.length > 1) e.preventDefault();
-}, { passive: false });
-
-main();
+boot().catch(err => {
+  console.error(err);
+  document.body.insertAdjacentHTML('beforeend',
+    '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;background:#16191f;font-family:Arial">Erreur de chargement — recharge la page</div>');
+});

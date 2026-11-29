@@ -1,231 +1,172 @@
-// server/game/Bots.js — IA des bots FORMAT 2 : deux profils émergents.
-//  - "hunter" : traque les autres joueurs/bots et tire pour gagner en solo.
-//  - "fixer"  : court réparer les stations (victoire collective), fuit et
-//    riposte si agressé. Difficulté configurable par l'admin.
-import { astarFloor } from './Pathfinding.js';
-import { pointVisible, los } from './Vision.js';
-import { SERVER } from '../config.js';
+// server/game/Bots.js — IA des bots : perception, poursuite, strafe, esquive de balles,
+// ramassage de cubes, destruction de caisses, survie de la zone. Partage les mêmes
+// entrées qu'un humain (in.mx/my/ax/ay/s/g) → équité totale.
+import { CFG } from './const.js';
+import { losClear, findPath } from './map.js';
 
-const clamp2 = (v) => Math.max(-1.0, Math.min(1.0, v));
+const TAU = Math.PI * 2;
+const norm = a => { a %= TAU; if (a > Math.PI) a -= TAU; if (a < -Math.PI) a += TAU; return a; };
+const D = CFG.BOT_DIFFICULTY;
 
-function pathTo(match, bot, tx, ty) {
-  return astarFloor(match.map, Math.floor(bot.x), Math.floor(bot.y), tx, ty);
-}
-
-function followPath(match, bot, dt) {
-  const b = bot.bot;
-  if (!b.path || b.pathIdx >= b.path.length) return false;
-  const node = b.path[b.pathIdx];
-  const tx = node.x + 0.5, ty = node.y + 0.5;
-  const d = Math.hypot(tx - bot.x, ty - bot.y);
-  if (d < 0.18) { b.pathIdx++; return b.pathIdx < b.path.length; }
-  const vx = (tx - bot.x) / (d || 1), vy = (ty - bot.y) / (d || 1);
-  match.moveEntity(bot, vx, vy, match.speedOf(bot), dt);
-  return true;
-}
-
-function setPath(match, bot, path) {
-  bot.bot.path = path;
-  bot.bot.pathIdx = 0;
-}
-
-function nearestUndoneStation(match, bot) {
-  let best = null, bestD = 1e9;
-  for (const st of match.map.stations) {
-    const state = match.stations.get(st.id);
-    if (!state || state.done) continue;
-    const d = Math.hypot(st.x + 0.5 - bot.x, st.y + 0.5 - bot.y);
-    if (d < bestD) { best = st; bestD = d; }
+function visibleEnemy(match, u) {
+  let best = null, bd = Infinity;
+  for (const t of match.units) {
+    if (t === u || t.dead) continue;
+    const d = Math.hypot(t.x - u.x, t.y - u.y);
+    if (d > D.aggro * 1.2) continue;
+    if (t.inBush && d > CFG.BUSH_REVEAL_R + 40) continue;
+    if (!losClear(u.x, u.y, t.x, t.y)) continue;
+    if (d < bd) { bd = d; best = t; }
   }
   return best;
 }
 
-export function updateBots(match, dt) {
-  const diff = match.diff;
-  const tickN = match.tickN || 0;
-  for (const bot of match.players.values()) {
-    const isBot = bot.kind === 'bot' || bot.botControlled;
-    if (!isBot) continue;
-    if (!bot.alive || match.phase === 'ended') continue;
-    if (bot.kind === 'human' && bot.connected) continue;
-    const b = bot.bot;
-    bot.vx = 0; bot.vy = 0; // vélocité réelle recalculée par moveEntity si déplacement
-    bot.attackCd = Math.max(0, bot.attackCd - dt);
-    bot.specialCd = Math.max(0, bot.specialCd - dt);
-
-    // 1) cible ennemie visible ? — scan LOS étagé (1 tick sur 2 par bot,
-    //    phase décalée) : entre les scans on réutilise la cible précédente.
-    let enemy = null, bestD = 1e9;
-    if ((tickN + bot.scanPhase) % 2 === 0) {
-      for (const q of match.players.values()) {
-        if (q === bot || !q.alive) continue;
-        if (match.clock < q.cloakUntil) continue;
-        if (match.clock < q.spawnProtectUntil) continue; // pas de spawn-camping
-        const dx = q.x - bot.x, dy = q.y - bot.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestD && d2 < diff.aggro * diff.aggro && pointVisible(match.map, bot.x, bot.y, q.x, q.y, diff.aggro)) {
-          enemy = q; bestD = Math.sqrt(d2);
-        }
-      }
-      if (enemy) {
-        b.targetId = enemy.id;
-        b.scanD = bestD;
-      } else {
-        b.targetId = null;
-      }
-    } else if (b.targetId) {
-      // résolution sans LOS : la visibilité sera re-testée au prochain scan
-      const t = match.players.get(b.targetId);
-      if (t && t.alive && match.clock >= t.cloakUntil) {
-        const dx = t.x - bot.x, dy = t.y - bot.y;
-        bestD = Math.hypot(dx, dy);
-        if (bestD < diff.aggro) enemy = t;
-        else b.targetId = null;
-      } else b.targetId = null;
-    }
-
-    // riposte : touché sans cible → traque l'agresseur quelques secondes
-    if (!enemy && bot.lastHitBy && match.clock - (bot.lastHitAt ?? -99) < 0.25) {
-      b.revengeUntil = match.clock + 4;
-    }
-    if (!enemy && b.revengeUntil && match.clock < b.revengeUntil) {
-      const t = match.players.get(bot.lastHitBy);
-      if (t && t.alive && match.clock >= t.cloakUntil) {
-        const dd = Math.hypot(t.x - bot.x, t.y - bot.y);
-        if (dd < diff.aggro * 2) { enemy = t; bestD = dd; b.revenge = true; }
-        else b.revengeUntil = 0;
-      } else b.revengeUntil = 0;
-    }
-    if (!enemy) b.revenge = false;
-
-    // 2) combat (les deux profils ripostent, le hunter chasse)
-    if (enemy && (bot.role === 'hunter' || bestD < diff.aggro * 0.75 || b.revenge || bot.hp < bot.maxHp * 0.5)) {
-      if (b.targetId !== enemy.id) {
-        b.targetId = enemy.id;
-        b.reactAt = match.clock + diff.reaction;
-      }
-      if (match.clock >= b.reactAt) {
-        const st = bot.stats;
-        const d = Math.hypot(enemy.x - bot.x, enemy.y - bot.y);
-        // un fixer blessé fuit d'abord
-        if (bot.role === 'fixer' && bot.hp < bot.maxHp * 0.4 && Math.random() < 0.8) {
-          if (!b.path || match.clock > b.repathAt) {
-            const awayX = Math.max(1, Math.min(match.map.w - 2, Math.floor(bot.x + (bot.x - enemy.x) * 2)));
-            const awayY = Math.max(1, Math.min(match.map.h - 2, Math.floor(bot.y + (bot.y - enemy.y) * 2)));
-            const p = pathTo(match, bot, awayX, awayY);
-            if (p) { setPath(match, bot, p); b.repathAt = match.clock + 1; b.goal = { kind: 'flee' }; }
-          }
-        } else if (bot.role === 'hunter' || d < st.attack_range * 1.1) {
-          // approcher et tirer
-          if (d > st.attack_range * 0.85) {
-            if (!b.path || b.goal?.kind !== 'fight' || match.clock > b.repathAt) {
-              const p = pathTo(match, bot, Math.floor(enemy.x), Math.floor(enemy.y));
-              if (p) { setPath(match, bot, p); b.goal = { kind: 'fight' }; b.repathAt = match.clock + 0.6; }
-            }
-          } else {
-            b.path = null;
-          }
-        }
-        // tir avec erreur de visée + ANTICIPATION (lead) : vise là où la cible
-        // sera quand la balle arrive — les duels restent gagnables mais réels
-        if (bot.attackCd <= 0 && d <= bot.stats.attack_range
-            && los(match.map, bot.x, bot.y, enemy.x, enemy.y)) {
-          const tFly = d / SERVER.PROJECTILE_SPEED;
-          const leadT = Math.min(tFly, 1.0);
-          const tx = enemy.x + clamp2(enemy.vx * leadT), ty2 = enemy.y + clamp2(enemy.vy * leadT);
-          const ang = Math.atan2(ty2 - bot.y, tx - bot.x) + (Math.random() - 0.5) * diff.aimError;
-          match.tryAttack(bot, Math.cos(ang), Math.sin(ang));
-        }
-        // compétence spéciale
-        if (bot.specialCd <= 0 && d < bot.stats.attack_range && Math.random() < 0.02) {
-          match.useSpecial(bot);
-        }
-        // strafe en duel à portée : oscillation latérale — dur à toucher, vivant
-        if (!b.path && d <= bot.stats.attack_range * 1.15) {
-          if (match.clock >= (b.strafeAt || 0)) {
-            b.strafeDir = Math.random() < 0.5 ? -1 : 1;
-            b.strafeAt = match.clock + 0.8 + Math.random() * 0.9;
-          }
-          const nx = ((enemy.y - bot.y) / (d || 1)) * (b.strafeDir || 1);
-          const ny = (-(enemy.x - bot.x) / (d || 1)) * (b.strafeDir || 1);
-          match.moveEntity(bot, nx, ny, match.speedOf(bot) * 0.7, dt);
-        } else {
-          followPath(match, bot, dt);
-        }
-        continue;
-      }
-    } else {
-      b.targetId = null;
-    }
-
-    // 3) réparer la station non terminée la plus proche (fixers, et hunters
-    //    quand ils n'ont personne à chasser ET que le bunker est presque fini)
-    //    → sélection en cache, recalcul 1×/s ou quand la station est finie
-    const urgent = match.chronoS - match.clock < 60 && match.bunkerProgress < 100;
-    const wantRepair = bot.role === 'fixer' || urgent || match.bunkerProgress >= 70;
-    let task = null;
-    if (wantRepair) {
-      task = b.cachedTask && !match.stations.get(b.cachedTask.id)?.done
-        && match.clock <= (b.taskCheckAt || 0) ? b.cachedTask : null;
-      if (!task) {
-        task = nearestUndoneStation(match, bot);
-        b.cachedTask = task;
-        b.taskCheckAt = match.clock + 1;
-      }
-    } else {
-      b.cachedTask = null;
-    }
-    if (task) {
-      if (!b.goal || b.goal.kind !== 'task' || b.goal.taskId !== task.id || match.clock > b.repathAt) {
-        const p = pathTo(match, bot, task.x, task.y);
-        if (p) { setPath(match, bot, p); b.goal = { kind: 'task', taskId: task.id }; b.repathAt = match.clock + 3; }
-      }
-      const reached = Math.hypot(task.x + 0.5 - bot.x, task.y + 0.5 - bot.y) < 1.2;
-      if (reached) {
-        b.path = null;
-        const stt = match.stations.get(task.id);
-        if (stt && !stt.done) {
-          const rate = (bot.stats.repair_mult || 1) * diff.taskSpeed;
-          stt.progress = Math.min(1, stt.progress + dt / task.duration * rate);
-          bot.taskContrib[task.id] = (bot.taskContrib[task.id] || 0) + dt / task.duration * rate;
-          bot.repairing = true;
-          if (stt.progress >= 1) {
-            stt.done = true;
-            match.bunkerProgress = Math.min(100, match.bunkerProgress + task.weight);
-            bot.tasksDone += 1;
-            bot.armor = Math.min(match.cfg.armorMax, bot.armor + match.cfg.taskArmorBonus);
-            bot.coinsPending += match.cfg.taskCoins;
-            bot.xpPending += match.cfg.xpTask;
-            match.pushEvent({ type: 'station_done', id: task.id, name: task.name || task.id, progress: match.bunkerProgress, by: [bot.id] });
-            if (match.bunkerProgress >= 100) {
-              const alive = [...match.players.values()].filter(q => q.alive);
-              match.endMatch('repair', alive);
-              return;
-            }
-          }
-        }
-      } else {
-        bot.repairing = false;
-        followPath(match, bot, dt);
-      }
-      continue;
-    }
-
-    // 4) hunter sans cible : errer vers des zones fréquentées (stations déjà
-    //    réparées = points de passage probables)
-    bot.repairing = false;
-    if (!b.goal || b.goal.kind !== 'wander' || !b.path || match.clock > b.wanderUntil) {
-      let tx, ty;
-      if (bot.role === 'hunter' && match.map.stations.length && Math.random() < 0.5) {
-        const st = match.map.stations[Math.floor(Math.random() * match.map.stations.length)];
-        tx = st.x; ty = st.y;
-      } else {
-        tx = 1 + Math.floor(Math.random() * (match.map.w - 2));
-        ty = 1 + Math.floor(Math.random() * (match.map.h - 2));
-      }
-      const p = pathTo(match, bot, tx, ty);
-      if (p) { setPath(match, bot, p); b.goal = { kind: 'wander' }; b.wanderUntil = match.clock + 8; }
-    }
-    followPath(match, bot, dt);
+function incomingBullet(match, u) {
+  for (const b of match.bullets) {
+    if (b.owner === u.id || b.kind === 'g') continue;
+    const dx = u.x - b.x, dy = u.y - b.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 260) continue;
+    const dot = (Math.cos(b.ang) * dx + Math.sin(b.ang) * dy) / (d || 1);
+    if (dot > 0.75) return true;
   }
+  return false;
 }
+
+/** Suit un chemin A* (recalculé régulièrement) ou fonce en ligne droite si dégagé. */
+function moveToward(match, u, tx, ty, dt) {
+  const bt = u.bot;
+  const dist = Math.hypot(tx - u.x, ty - u.y);
+  if (dist < 50) { u.in.mx = 0; u.in.my = 0; return; }
+  if (losClear(u.x, u.y, tx, ty)) { bt.path = []; bt.pathI = 0; steer(u, tx, ty); return; }
+  bt.pathT -= dt;
+  if (!bt.path.length || bt.pathT <= 0) {
+    bt.path = findPath(u.x, u.y, tx, ty);
+    bt.pathI = 0;
+    bt.pathT = 0.8 + Math.random() * 0.4;
+  }
+  if (bt.path.length) {
+    while (bt.pathI < bt.path.length - 1 && Math.hypot(bt.path[bt.pathI][0] - u.x, bt.path[bt.pathI][1] - u.y) < 55) bt.pathI++;
+    const [nx, ny] = bt.path[bt.pathI];
+    steer(u, nx, ny);
+  } else steer(u, tx, ty);
+}
+
+function steer(u, tx, ty) {
+  const d = Math.hypot(tx - u.x, ty - u.y) || 1;
+  u.in.mx = (tx - u.x) / d; u.in.my = (ty - u.y) / d;
+}
+
+export const Bots = {
+  think(match, u, dt) {
+    const bt = u.bot;
+    if (!bt) return;
+    const err = bt.aimErr || D.aimError;
+
+    // --- Perception ---
+    const enemy = visibleEnemy(match, u);
+    if (enemy && bt.target !== enemy.id) { bt.target = enemy.id; bt.reactT = D.reaction; }
+    else if (!enemy) bt.target = null;
+
+    // --- Danger : zone de radium prioritaire ---
+    const z = match.zone;
+    const dz = Math.hypot(u.x - z.x, u.y - z.y);
+    const mustRun = dz > z.r - 90;
+    if (mustRun) {
+      const a = Math.random() * TAU, r = Math.random() * Math.max(60, z.r * 0.5);
+      moveToward(match, u, z.x + Math.cos(a) * r, z.y + Math.sin(a) * r, dt);
+      if (enemy && Math.abs(dz - Math.hypot(enemy.x - z.x, enemy.y - z.y)) < 400) {
+        this.combat(match, u, enemy, dt);      // se bat en reculant vers la zone
+      }
+      return;
+    }
+
+    // --- Esquive de balles ---
+    bt.dodgeT -= dt;
+    if (bt.dodgeT <= 0 && incomingBullet(match, u) && Math.random() < D.dodge) {
+      bt.dodgeT = 0.35;
+      bt.strafe = Math.random() < 0.5 ? 1 : -1;
+    }
+    if (bt.dodgeT > 0 && enemy) {
+      const a = Math.atan2(enemy.y - u.y, enemy.x - u.x) + Math.PI / 2 * bt.strafe;
+      u.in.mx = Math.cos(a); u.in.my = Math.sin(a);
+      this.combat(match, u, enemy, dt);
+      return;
+    }
+
+    // --- Combat ---
+    if (enemy) { this.combat(match, u, enemy, dt); return; }
+
+    // --- Objectifs économiques : cubes puis caisses ---
+    let goal = null, gd = Infinity;
+    for (const c of match.cubes) {
+      const d = Math.hypot(c.x - u.x, c.y - u.y);
+      if (d < gd) { gd = d; goal = c; }
+    }
+    if (goal) { moveToward(match, u, goal.x, goal.y, dt); this.scanAim(match, u); return; }
+
+    let crate = null; gd = Infinity;
+    for (const c of match.crates) {
+      if (c.hp <= 0) continue;
+      const d = Math.hypot(c.x - u.x, c.y - u.y);
+      if (d < gd) { gd = d; crate = c; }
+    }
+    if (crate && gd < 460) {
+      moveToward(match, u, crate.x, crate.y, dt);
+      const a = Math.atan2(crate.y - u.y, crate.x - u.x);
+      u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
+      u.in.s = gd < 340 ? 1 : 0;
+      return;
+    }
+
+    // --- Errance dans la zone sûre ---
+    if (!bt.wanderX || Math.hypot(bt.wanderX - u.x, bt.wanderY - u.y) < 70) {
+      const a = Math.random() * TAU, r = Math.random() * Math.max(120, z.r * 0.75);
+      bt.wanderX = z.x + Math.cos(a) * r;
+      bt.wanderY = z.y + Math.sin(a) * r;
+    }
+    moveToward(match, u, bt.wanderX, bt.wanderY, dt);
+    this.scanAim(match, u);
+  },
+
+  /** Balaye doucement la visée en errance (vigueilance). */
+  scanAim(match, u) {
+    u.in.s = 0;
+    const t = Date.now() / 1000;
+    const a = u.ang + Math.sin(t * 1.7 + u.id) * 0.9;
+    u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
+  },
+
+  combat(match, u, enemy, dt) {
+    const bt = u.bot;
+    const dx = enemy.x - u.x, dy = enemy.y - u.y;
+    const d = Math.hypot(dx, dy) || 1;
+
+    // Positionnement : portée idéale du fusil à pompe
+    bt.strafeT -= dt;
+    if (bt.strafeT <= 0) { bt.strafe = Math.random() < 0.5 ? 1 : -1; bt.strafeT = 0.9 + Math.random() * 1.1; }
+    let mx = 0, my = 0;
+    const ideal = 300;
+    if (d > ideal + 60) { mx += dx / d; my += dy / d; }
+    else if (d < ideal - 90) { mx -= dx / d; my -= dy / d; }
+    mx += -dy / d * bt.strafe * 0.9;
+    my += dx / d * bt.strafe * 0.9;
+    const ml = Math.hypot(mx, my) || 1;
+    u.in.mx = mx / ml; u.in.my = my / ml;
+
+    // Visée avec erreur (croissante avec la distance) + anticipation
+    bt.reactT -= dt;
+    const err = bt.aimErr || D.aimError;
+    const tof = d / CFG.BULLET_SPEED;
+    const px = enemy.x + Math.max(-90, Math.min(90, enemy.vx * tof));
+    const py = enemy.y + Math.max(-90, Math.min(90, enemy.vy * tof));
+    const spreadErr = err * (0.6 + (d / CFG.RANGE) * 1.6);
+    const a = Math.atan2(py - u.y, px - u.x) + (Math.random() * 2 - 1) * spreadErr;
+    u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
+    const enemyVisible = !enemy.inBush || d < CFG.BUSH_REVEAL_R;
+    u.in.s = (bt.reactT <= 0 && enemyVisible && d < D.aggro && losClear(u.x, u.y, enemy.x, enemy.y)) ? 1 : 0;
+
+    // Super à portée
+    if (u.chg >= 1 && d < 480) u.in.g = 1;
+  }
+};
