@@ -419,3 +419,25 @@ input[type=range] { accent-color: var(--green); }
   .crosshair { display: none; }
   #game-scene #pixi-holder { cursor: auto; }
 }
+
+/* ---- menu minimal + perf ---- */
+.menu-footer {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px; z-index: 5;
+}
+.menu-footer .spacer { flex: 1; }
+.map-select {
+  width: 100%; background: #10161a; color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+  font-size: 14px;
+}
+.perf-chip {
+  position: fixed; top: 8px; left: 8px; z-index: 999;
+  background: rgba(7, 9, 11, 0.85); border: 1px solid #2a333a;
+  color: #7fff6a; font: 12px/1.4 monospace;
+  padding: 4px 8px; border-radius: 6px; pointer-events: none;
+}
+.perf-chip.hidden { display: none; }
+/* liste maps perso : centrée */
+.auth-wrap[style*="720px"] { margin: 40px auto; }

@@ -40,6 +40,7 @@ function nearestUndoneStation(match, bot) {
 
 export function updateBots(match, dt) {
   const diff = match.diff;
+  const tickN = match.tickN || 0;
   for (const bot of match.players.values()) {
     const isBot = bot.kind === 'bot' || bot.botControlled;
     if (!isBot) continue;
@@ -49,15 +50,34 @@ export function updateBots(match, dt) {
     bot.attackCd = Math.max(0, bot.attackCd - dt);
     bot.specialCd = Math.max(0, bot.specialCd - dt);
 
-    // 1) cible ennemie visible ?
+    // 1) cible ennemie visible ? — scan LOS étagé (1 tick sur 2 par bot,
+    //    phase décalée) : entre les scans on réutilise la cible précédente.
     let enemy = null, bestD = 1e9;
-    for (const q of match.players.values()) {
-      if (q === bot || !q.alive) continue;
-      if (match.clock < q.cloakUntil) continue;
-      const d = Math.hypot(q.x - bot.x, q.y - bot.y);
-      if (d < diff.aggro && d < bestD && pointVisible(match.map, bot.x, bot.y, q.x, q.y, diff.aggro)) {
-        enemy = q; bestD = d;
+    if ((tickN + bot.scanPhase) % 2 === 0) {
+      for (const q of match.players.values()) {
+        if (q === bot || !q.alive) continue;
+        if (match.clock < q.cloakUntil) continue;
+        const dx = q.x - bot.x, dy = q.y - bot.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD && d2 < diff.aggro * diff.aggro && pointVisible(match.map, bot.x, bot.y, q.x, q.y, diff.aggro)) {
+          enemy = q; bestD = Math.sqrt(d2);
+        }
       }
+      if (enemy) {
+        b.targetId = enemy.id;
+        b.scanD = bestD;
+      } else {
+        b.targetId = null;
+      }
+    } else if (b.targetId) {
+      // résolution sans LOS : la visibilité sera re-testée au prochain scan
+      const t = match.players.get(b.targetId);
+      if (t && t.alive && match.clock >= t.cloakUntil) {
+        const dx = t.x - bot.x, dy = t.y - bot.y;
+        bestD = Math.hypot(dx, dy);
+        if (bestD < diff.aggro) enemy = t;
+        else b.targetId = null;
+      } else b.targetId = null;
     }
 
     // 2) combat (les deux profils ripostent, le hunter chasse)
@@ -88,7 +108,7 @@ export function updateBots(match, dt) {
             b.path = null;
           }
         }
-        // tir avec erreur de visée
+        // tir avec erreur de visée (LOS testée à chaque tir)
         if (bot.attackCd <= 0 && d <= bot.stats.attack_range
             && los(match.map, bot.x, bot.y, enemy.x, enemy.y)) {
           const ang = Math.atan2(enemy.y - bot.y, enemy.x - bot.x) + (Math.random() - 0.5) * diff.aimError;
@@ -107,9 +127,21 @@ export function updateBots(match, dt) {
 
     // 3) réparer la station non terminée la plus proche (fixers, et hunters
     //    quand ils n'ont personne à chasser ET que le bunker est presque fini)
+    //    → sélection en cache, recalcul 1×/s ou quand la station est finie
     const urgent = match.chronoS - match.clock < 60 && match.bunkerProgress < 100;
     const wantRepair = bot.role === 'fixer' || urgent || match.bunkerProgress >= 70;
-    const task = wantRepair ? nearestUndoneStation(match, bot) : null;
+    let task = null;
+    if (wantRepair) {
+      task = b.cachedTask && !match.stations.get(b.cachedTask.id)?.done
+        && match.clock <= (b.taskCheckAt || 0) ? b.cachedTask : null;
+      if (!task) {
+        task = nearestUndoneStation(match, bot);
+        b.cachedTask = task;
+        b.taskCheckAt = match.clock + 1;
+      }
+    } else {
+      b.cachedTask = null;
+    }
     if (task) {
       if (!b.goal || b.goal.kind !== 'task' || b.goal.taskId !== task.id || match.clock > b.repathAt) {
         const p = pathTo(match, bot, task.x, task.y);

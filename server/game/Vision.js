@@ -2,6 +2,7 @@
 // Le raycast suit la grille cellule par cellule (DDA/Amanatides-Woo) et teste
 // les murs-lignes posés exactement SUR les arêtes de la grille : occlusion précise.
 // Une cellule solide (hors bunker, mur-bloc) bloque la vue.
+// Optimisé : arêtes/solides = tableaux typés (voir GameMap), zéro string alloc.
 
 /**
  * Ligne de vue entre deux points (coordonnées flottantes en cases).
@@ -33,37 +34,39 @@ export function los(map, x0, y0, x1, y1) {
   return true;
 }
 
-/** Ensemble des tuiles visibles "x,y" depuis (px,py) : rayon + occlusion,
- *  murs adjacents ajoutés pour la lisibilité des cloisons. */
+/** Ensemble des tuiles visibles (indices numériques y*w+x) depuis (px,py) :
+ *  rayon + occlusion, murs adjacents ajoutés pour la lisibilité des cloisons. */
 export function visibleTiles(map, px, py, radius) {
   const visible = new Set();
   const cx = Math.floor(px), cy = Math.floor(py);
   const R = Math.ceil(radius);
+  const { w, h } = map;
   for (let dy = -R; dy <= R; dy++) {
     for (let dx = -R; dx <= R; dx++) {
       const tx = cx + dx, ty = cy + dy;
-      if (tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) continue;
+      if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
       if (dx * dx + dy * dy > radius * radius) continue;
-      if (los(map, px, py, tx + 0.5, ty + 0.5)) visible.add(`${tx},${ty}`);
+      if (los(map, px, py, tx + 0.5, ty + 0.5)) visible.add(ty * w + tx);
     }
   }
   // murs (cellules solides) touchant une tuile visible → visibles pour le rendu
-  const walls = new Set();
-  for (const k of visible) {
-    const [x, y] = k.split(',').map(Number);
+  const walls = [];
+  for (const idx of visible) {
+    const x = idx % w, y = (idx / w) | 0;
     for (let ddy = -1; ddy <= 1; ddy++) for (let ddx = -1; ddx <= 1; ddx++) {
       const wx = x + ddx, wy = y + ddy;
-      if (map.isSolid(wx, wy)) walls.add(`${wx},${wy}`);
+      if (map.isSolid(wx, wy)) walls.push(wy * w + wx);
     }
   }
-  for (const w of walls) visible.add(w);
+  for (const idx of walls) visible.add(idx);
   return visible;
 }
 
 /** Un point (entité) est-il visible depuis (px,py) ? */
 export function pointVisible(map, px, py, tx, ty, radius) {
-  const d = Math.hypot(tx - px, ty - py);
-  if (d > radius) return false;
-  if (d < 1.1) return true; // à bout portant
+  const dx = tx - px, dy = ty - py;
+  const d2 = dx * dx + dy * dy;
+  if (d2 > radius * radius) return false;
+  if (d2 < 1.21) return true; // à bout portant (~1.1)
   return los(map, px, py, tx, ty);
 }

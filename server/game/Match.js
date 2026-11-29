@@ -4,7 +4,7 @@
 // (TOUS les survivants gagnent). Chrono à 0 → le bunker s'effondre, personne
 // ne gagne. Déplacement libre, tir vers la souris, armure qui encaisse.
 import { SERVER, BOT_DIFFICULTY } from '../config.js';
-import { visibleTiles, pointVisible, los } from './Vision.js';
+import { pointVisible, los } from './Vision.js';
 import { astarFloor } from './Pathfinding.js';
 import { updateBots } from './Bots.js';
 import { clamp } from '../util.js';
@@ -37,12 +37,11 @@ export class Match {
     }
     this.bunkerProgress = 0;
     this.clock = 0;
+    this.tickN = 0;
     this.phase = 'playing';       // playing | ended
     this.winnerType = null;
     this.winners = [];
     this.events = [];
-    this.visionCache = new Map();
-    this.visionTick = 0;
     this.snapAccum = 0;
     this.botSeq = 0;
     this.endedAt = 0;
@@ -53,9 +52,10 @@ export class Match {
     let spawnIdx = 0;
     const spawns = this.map.spawns.length ? this.map.spawns : [{ x: 1, y: 1 }];
     const nextSpawn = () => spawns[spawnIdx++ % spawns.length];
+    let entIdx = 0;
     for (const h of opts.humans) {
       const sp = nextSpawn();
-      this.players.set('h' + h.userId, this.makePlayer('h' + h.userId, 'human', h.userId, h.uname, h.fighter, sp, h.skin));
+      this.players.set('h' + h.userId, this.makePlayer('h' + h.userId, 'human', h.userId, h.uname, h.fighter, sp, h.skin, entIdx++));
     }
     if (this.cfg.fillBots) {
       const botNames = opts.botNames || [];
@@ -65,14 +65,14 @@ export class Match {
         const sp = nextSpawn();
         const id = 'b' + (++this.botSeq);
         const name = botNames[(this.botSeq - 1) % botNames.length] + (this.botSeq > botNames.length ? '-' + this.botSeq : '');
-        this.players.set(id, this.makePlayer(id, 'bot', null, name, fid, sp, ''));
+        this.players.set(id, this.makePlayer(id, 'bot', null, name, fid, sp, '', entIdx++));
       }
     }
     this.aliveCount = this.players.size;
     this.interval = setInterval(() => this.safeTick(), SERVER.TICK_MS);
   }
 
-  makePlayer(id, kind, userId, uname, fighterId, spawn, skin) {
+  makePlayer(id, kind, userId, uname, fighterId, spawn, skin, entIdx = 0) {
     const f = this.fighters[fighterId] || Object.values(this.fighters)[0];
     return {
       id, kind, userId, uname, fighter: fighterId,
@@ -88,6 +88,7 @@ export class Match {
       cloakUntil: 0, dashUntil: 0, stimUntil: 0,
       connected: kind === 'human', disconnectAt: 0, botControlled: kind === 'bot',
       repairTarget: null,
+      scanPhase: entIdx % 2,
       // État bot : rôle "hunter" (chasse) ou "fixer" (répare)
       role: Math.random() < 0.45 ? 'hunter' : 'fixer',
       bot: { path: null, pathIdx: 0, goal: null, repathAt: 0, reactAt: 0, targetId: null, wanderUntil: 0, fleeUntil: 0 },
@@ -198,6 +199,7 @@ export class Match {
     }
     const dt = SERVER.TICK_MS / 1000;
     this.clock += dt;
+    this.tickN++;
 
     for (const p of this.players.values()) {
       if (!p.alive) continue;
@@ -211,7 +213,6 @@ export class Match {
     updateBots(this, dt);
     this.updateProjectiles(dt);
     this.updateHazards(dt);
-    this.updateVision();
     this.checkWinConditions();
     this.snapAccum += dt;
     if (this.snapAccum >= 1 / SERVER.SNAPSHOT_HZ) {
@@ -426,7 +427,7 @@ export class Match {
       killer: killer ? killer.id : null, killerName: killer ? killer.uname : null,
       x: victim.x, y: victim.y
     });
-    this.aliveCount = [...this.players.values()].filter(q => q.alive).length;
+    this.aliveCount--;
   }
 
   /* ---------------- zones dangereuses ---------------- */
@@ -444,10 +445,12 @@ export class Match {
 
   checkWinConditions() {
     if (this.phase === 'ended') return;
-    const inPlay = [...this.players.values()].filter(p => p.alive);
-    if (this.players.size > 1 && inPlay.length === 1) {
-      this.endMatch('killer', [inPlay[0]]);
-    } else if (inPlay.length === 0) {
+    // aliveCount est maintenu incrémentalement (killPlayer / endMatch)
+    if (this.players.size > 1 && this.aliveCount === 1) {
+      let last = null;
+      for (const p of this.players.values()) if (p.alive) { last = p; break; }
+      if (last) this.endMatch('killer', [last]);
+    } else if (this.aliveCount === 0) {
       this.endMatch('collapse', []);
     } else if (this.clock >= this.chronoS) {
       // chrono écoulé sans réparation complète → le bunker s'effondre
@@ -493,16 +496,11 @@ export class Match {
     return { matchId: this.id, mapId: this.map.id, winnerType: this.winnerType, winners: this.winners, players };
   }
 
-  /* ---------------- vision ---------------- */
-
-  updateVision() {
-    this.visionTick++;
-    if (this.visionTick % 5 !== 0) return; // 4 Hz
-    for (const p of this.players.values()) {
-      if (p.kind !== 'human') continue;
-      this.visionCache.set(p.id, visibleTiles(this.map, p.x, p.y, SERVER.VISION_RADIUS));
-    }
-  }
+  /* ---------------- vision ----------------
+   * La visibilité des entités est calculée à la demande via entityVisibleTo()
+   * (pointVisible/los — DDA O(rayon)). Aucun calcul de tuiles visibles par
+   * tick : le filtrage par entité suffit et coûte bien moins cher.
+   */
 
   entityVisibleTo(viewer, target) {
     if (!target.alive) return false;
@@ -516,14 +514,15 @@ export class Match {
   sendSnapshots() {
     const events = this.events;
     this.events = [];
+    const stations = this.stationsForClient(); // 1× par cycle (pas par viewer)
     for (const [userId, ws] of this.sockets) {
       const viewer = this.players.get('h' + userId);
       if (!viewer) continue;
-      this.sendTo(ws, this.snapshotFor(viewer, events));
+      this.sendTo(ws, this.snapshotFor(viewer, events, stations));
     }
   }
 
-  snapshotFor(viewer, events) {
+  snapshotFor(viewer, events, stations) {
     const players = [];
     for (const p of this.players.values()) {
       if (p.id === viewer.id) continue;
@@ -554,7 +553,7 @@ export class Match {
         cloak: this.clock < viewer.cloakUntil, shield: viewer.shieldHp > 0,
         repairing: !!viewer.repairTarget
       },
-      players, projectiles, stations: this.stationsForClient(), events
+      players, projectiles, stations: stations || this.stationsForClient(), events
     };
   }
 

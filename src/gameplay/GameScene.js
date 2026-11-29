@@ -25,6 +25,8 @@ export class GameScene {
     this.snap = null;
     this.cfg = null;
     this.roster = [];
+    this.rosterById = new Map();
+    this.attackRange = 4;
     this.ended = false;
     this.fogTimer = 0;
     this.minimapTimer = 0;
@@ -32,6 +34,10 @@ export class GameScene {
     this.emoteSeq = 0;
     this.ownedEmotes = [];
     this.crosshair = h('div', { class: 'crosshair hidden' }, '+');
+    // ensembles réutilisés (aucune allocation par snapshot)
+    this._seen = new Set();
+    this._seenPj = new Set();
+    this._stale = [];
     this.build();
   }
 
@@ -78,15 +84,17 @@ export class GameScene {
     } else {
       this.net.queue(this.mapId, this.roomCode);
     }
-    // boucle locale (visée souris)
-    this.localTick = setInterval(() => this.tick(), 1000 / 30);
+    // visée souris : calculée à CHAQUE FRAME par le ticker du renderer (60 Hz)
+    // via ce provider — plus de setInterval séparé, visée parfaitement fluide.
+    this.renderer.aimProvider = () => this.computeAim();
   }
 
-  /** Visée souris : convertit le curseur en coordonnées monde et oriente le tir. */
-  tick() {
-    if (!this.renderer?.map || !this.snap || this.ended) return;
+  /** Visée souris : convertit le curseur en coordonnées monde et oriente le tir.
+   *  Appelé chaque frame par le renderer ; renvoie l'état du laser de visée. */
+  computeAim() {
+    if (!this.renderer?.map || !this.snap || this.ended) return { active: false };
     const self = this.snap.me;
-    if (!self.alive) return;
+    if (!self.alive) return { active: false };
     let aimX = null, aimY = null;
     if (this.controls.mouse.x !== null && !('ontouchstart' in window && this.controls.joystickId !== null)) {
       const w = this.renderer.screenToWorldTiles(this.controls.mouse.x, this.controls.mouse.y);
@@ -99,12 +107,9 @@ export class GameScene {
     }
     if (aimX !== null) {
       this.net.setInput({ aimX, aimY });
-      const fighter = state.meta?.fighters?.find(f => f.id === (this.roster.find(r => r.id === this.selfId)?.fighter));
-      const range = fighter?.attack_range || 4;
-      this.renderer.aim = { x: aimX, y: aimY, range, active: true };
-    } else {
-      this.renderer.aim = { ...this.renderer.aim, active: false };
+      return { x: aimX, y: aimY, range: this.attackRange, active: true };
     }
+    return { active: false };
   }
 
   handleMessage(msg) {
@@ -122,9 +127,16 @@ export class GameScene {
     this.selfId = msg.self;
     this.cfg = msg.cfg;
     this.roster = msg.roster || [];
+    this.rosterById.clear();
+    for (const r of this.roster) this.rosterById.set(r.id, r);
+    // portée d'attaque du fighter sélectionné (cache — plus de find par frame)
+    const meR = this.rosterById.get(this.selfId);
+    const fighter = state.meta?.fighters?.find(f => f.id === meR?.fighter);
+    this.attackRange = fighter?.attack_range || 4;
     const map = new GameMap(msg.map);
     this.map = map;
     this.renderer.setMap(map, this.textures || (this.textures = new TextureFactory(state.meta?.fighters || [], {})), this.selfId);
+    this.hud.setMap(map);
     this.taskMap.setMap(map);
     this.taskMap.lang = state.user?.lang || 'fr';
     this.hud.show();
@@ -140,24 +152,28 @@ export class GameScene {
   onSnap(snap) {
     this.snap = snap;
     // self
-    const meRoster = this.roster.find(r => r.id === this.selfId);
+    const meRoster = this.rosterById.get(this.selfId);
     const selfData = { ...snap.me, fighter: meRoster?.fighter || 'rust', skin: meRoster?.skin || '', name: null };
     this.renderer.setSelfEntity(selfData);
-    // entités
-    const seen = new Set([this.selfId]);
+    // entités (ensembles réutilisés)
+    const seen = this._seen; seen.clear(); seen.add(this.selfId);
     for (const p of snap.players) {
       seen.add(p.id);
       this.renderer.updateEntity(p.id, p, false);
     }
+    const stale = this._stale; stale.length = 0;
     for (const id of this.renderer.entities.keys()) {
-      if (!seen.has(id)) this.renderer.removeEntity(id);
+      if (!seen.has(id)) stale.push(id);
     }
+    for (const id of stale) this.renderer.removeEntity(id);
     // projectiles
-    const seenPj = new Set();
+    const seenPj = this._seenPj; seenPj.clear();
     for (const pj of snap.projectiles) { seenPj.add(pj.id); this.renderer.updateProjectile(pj.id, pj); }
-    for (const id of [...this.renderer.projectiles.keys()]) {
-      if (!seenPj.has(id)) this.renderer.removeProjectile(id);
+    stale.length = 0;
+    for (const id of this.renderer.projectiles.keys()) {
+      if (!seenPj.has(id)) stale.push(id);
     }
+    for (const id of stale) this.renderer.removeProjectile(id);
     // stations
     this.renderer.updateStations(snap.stations);
     // état
@@ -171,12 +187,15 @@ export class GameScene {
     this.lastHp = snap.me.hp;
     // événements
     for (const ev of snap.events || []) this.onEvent(ev);
-    // fog local
+    // fog local — chunks sales remontés au renderer (régénération incrémentale)
     this.fogTimer -= 1;
     if (this.fogTimer <= 0) {
       this.fogTimer = 12;
-      const changed = this.map.updateFog(snap.me.x, snap.me.y, this.cfg.visionRadius || 8);
-      if (changed) this.renderer.fogDirty = true;
+      const res = this.map.updateFog(snap.me.x, snap.me.y, this.cfg.visionRadius || 8);
+      if (res.chunks.size) {
+        this.renderer.markFogDirty(res.chunks);
+        this.hud.updateFogTiles(this.map, res.tiles);
+      }
     }
     // minimap
     this.minimapTimer -= 1;
@@ -300,7 +319,6 @@ export class GameScene {
     if (this.destroyed) return;
     this.destroyed = true;
     this.ended = true;
-    clearInterval(this.localTick);
     this.net.leaveMatch();
     this.net.off('message');
     audio.stopAmbience();

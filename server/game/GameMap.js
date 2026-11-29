@@ -36,21 +36,18 @@ export class GameMap {
       }
     }
 
-    // Murs-lignes : segments axis-alignés ENTRE LES POINTS de la grille.
-    // Segment vertical [x, y1, x, y2] avec x point-colonne, y1<y2 : sépare les cellules (x-1,·) et (x,·) sur les rangées y1..y2-1.
-    // Segment horizontal [x1, y, x2, y] : sépare les cellules (·, y-1) et (·, y) sur les colonnes x1..x2-1.
-    this.segments = [];          // [[x1,y1,x2,y2], ...] normalisés (pour le rendu client)
-    this.vEdges = new Set();     // "X,y" = mur entre (X-1,y) et (X,y)
-    this.hEdges = new Set();     // "x,Y" = mur entre (x,Y-1) et (x,Y)
-    for (const s of v2.walls?.lines || []) {
-      if (!Array.isArray(s) || s.length < 4) continue;
-      const [a, b, c, d] = s.map(n => Math.round(Number(n)));
-      if (![a, b, c, d].every(Number.isFinite)) continue;
-      let seg;
-      if (a === c && b !== d) seg = [a, Math.min(b, d), a, Math.max(b, d)];
-      else if (b === d && a !== c) seg = [Math.min(a, c), b, Math.max(a, c), b];
-      else continue;
-      this.addSegment(seg[0], seg[1], seg[2], seg[3]);
+    // ---- Grilles typées (zéro allocation dans les boucles chaudes) ----
+    // solid : 1 = cellule solide (' ' ou mur-bloc)
+    this.solidGrid = new Uint8Array(this.w * this.h);
+    for (let y = 0; y < this.h; y++) {
+      const row = this.floorGrid[y];
+      for (let x = 0; x < this.w; x++) {
+        if (row.charCodeAt(x) === 32) this.solidGrid[y * this.w + x] = 1;
+      }
+    }
+    for (const k of this.blocks) {
+      const [bx, by] = k.split(',').map(Number);
+      if (bx >= 0 && by >= 0 && bx < this.w && by < this.h) this.solidGrid[by * this.w + bx] = 1;
     }
 
     // Stations de réparation
@@ -65,10 +62,29 @@ export class GameMap {
     // Spawns
     this.spawns = (v2.spawns || []).map(s => ({ x: s.x | 0, y: s.y | 0 }));
 
-    // Cache : cellules solides adjacentes au sol praticable (rendu), zones dangereuses
-    this.hazardSet = new Set();
+    // ---- Murs-lignes → arêtes typées + index de segments par cellule ----
+    // vEdges : Uint8Array((w+1)*h) — index X*h+y pour X in 0..w
+    // hEdges : Uint8Array(w*(h+1)) — index x*(h+1)+Y pour Y in 0..h
+    this.vEdges = new Uint8Array((this.w + 1) * this.h);
+    this.hEdges = new Uint8Array(this.w * (this.h + 1));
+    this.segCells = new Array(this.w * this.h); // index collision par cellule
+    this.segments = [];          // [[x1,y1,x2,y2], ...] normalisés (rendu client)
+    this.__segKeys = new Set();
+    for (const s of v2.walls?.lines || []) {
+      if (!Array.isArray(s) || s.length < 4) continue;
+      const [a, b, c, d] = s.map(n => Math.round(Number(n)));
+      if (![a, b, c, d].every(Number.isFinite)) continue;
+      let seg;
+      if (a === c && b !== d) seg = [a, Math.min(b, d), a, Math.max(b, d)];
+      else if (b === d && a !== c) seg = [Math.min(a, c), b, Math.max(a, c), b];
+      else continue;
+      this.addSegment(seg[0], seg[1], seg[2], seg[3]);
+    }
+
+    // Cache : zones dangereuses (grille typée), blocs à dessiner
+    this.hazardGrid = new Uint8Array(this.w * this.h);
     for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
-      if (this.floorGrid[y][x] === 'x') this.hazardSet.add(`${x},${y}`);
+      if (this.floorGrid[y][x] === 'x') this.hazardGrid[y * this.w + x] = 1;
     }
     this.wallBlocks = [];       // blocs à dessiner (adjacents au sol praticable)
     for (const k of this.blocks) {
@@ -79,14 +95,28 @@ export class GameMap {
 
   addSegment(x1, y1, x2, y2) {
     const key = `${x1},${y1},${x2},${y2}`;
-    if (this.__segKeys?.has(key)) return;
-    (this.__segKeys ||= new Set()).add(key);
-    this.segments.push([x1, y1, x2, y2]);
+    if (this.__segKeys.has(key)) return;
+    this.__segKeys.add(key);
+    const seg = [x1, y1, x2, y2];
+    this.segments.push(seg);
     if (x1 === x2) { // vertical : X=x1 sépare (x1-1,·) / (x1,·) sur rangées y1..y2-1
-      for (let y = y1; y < y2; y++) this.vEdges.add(`${x1},${y}`);
+      for (let y = y1; y < y2; y++) {
+        this.vEdges[x1 * this.h + y] = 1;
+        this.__regSeg(x1 - 1, y, seg); this.__regSeg(x1, y, seg);
+      }
     } else {          // horizontal : Y=y1 sépare (·,y1-1) / (·,y1) sur colonnes x1..x2-1
-      for (let x = x1; x < x2; x++) this.hEdges.add(`${x},${y1}`);
+      for (let x = x1; x < x2; x++) {
+        this.hEdges[x * (this.h + 1) + y1] = 1;
+        this.__regSeg(x, y1 - 1, seg); this.__regSeg(x, y1, seg);
+      }
     }
+  }
+
+  /** Index de collision : enregistre un segment dans la cellule (x,y). */
+  __regSeg(x, y, seg) {
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    const i = y * this.w + x;
+    (this.segCells[i] ||= []).push(seg);
   }
 
   nearFloor(x, y) {
@@ -102,22 +132,39 @@ export class GameMap {
     return this.floorGrid[y][x];
   }
 
+  /** 1 = solide (hors bunker ou mur-bloc) — grille typée, zéro alloc. */
   isSolid(x, y) {
     if (y < 0 || y >= this.h || x < 0 || x >= this.w) return true;
-    return this.floorGrid[y][x] === ' ' || this.blocks.has(`${x},${y}`);
+    return this.solidGrid[y * this.w + x] === 1;
   }
 
-  edgeBlockedV(X, y) { return this.vEdges.has(`${X},${y}`); }   // entre (X-1,y) et (X,y)
-  edgeBlockedH(x, Y) { return this.hEdges.has(`${x},${Y}`); }   // entre (x,Y-1) et (x,Y)
+  edgeBlockedV(X, y) {
+    if (X < 0 || X > this.w || y < 0 || y >= this.h) return false;
+    return this.vEdges[X * this.h + y] === 1;
+  }
+  edgeBlockedH(x, Y) {
+    if (x < 0 || x >= this.w || Y < 0 || Y > this.h) return false;
+    return this.hEdges[x * (this.h + 1) + Y] === 1;
+  }
 
-  /** Segments proches d'une cellule (collision cercle/segment). */
+  /** Segments proches d'une cellule : index par cellule (zéro alloc, dédoublonnage par stamp). */
   segmentsNear(x, y) {
     const out = [];
-    const X0 = x - 1, X1 = x + 2, Y0 = y - 1, Y1 = y + 2;
-    for (const s of this.segments) {
-      const [a, b, c, d] = s;
-      if (a === c) { if (a >= X0 && a <= X1 && d > Y0 && b < Y1) out.push(s); }
-      else { if (b >= Y0 && b <= Y1 && c > X0 && a < X1) out.push(s); }
+    this.__qStamp = (this.__qStamp || 0) + 1;
+    const stamp = this.__qStamp;
+    const x0 = x - 1, x1 = x + 2, y0 = y - 1, y1 = y + 2;
+    for (let cy = y0; cy <= y1; cy++) {
+      if (cy < 0 || cy >= this.h) continue;
+      for (let cx = x0; cx <= x1; cx++) {
+        if (cx < 0 || cx >= this.w) continue;
+        const cell = this.segCells[cy * this.w + cx];
+        if (!cell) continue;
+        for (const s of cell) {
+          if (s.__stamp === stamp) continue;
+          s.__stamp = stamp;
+          out.push(s);
+        }
+      }
     }
     return out;
   }
@@ -128,8 +175,9 @@ export class GameMap {
     const x0 = Math.floor(x - r), x1 = Math.floor(x + r);
     const y0 = Math.floor(y - r), y1 = Math.floor(y + r);
     for (let ty = y0; ty <= y1; ty++) {
+      if (ty < 0 || ty >= this.h) continue;
       for (let tx = x0; tx <= x1; tx++) {
-        if (!this.isSolid(tx, ty)) continue;
+        if (tx < 0 || tx >= this.w || !this.solidGrid[ty * this.w + tx]) continue;
         const cx = Math.max(tx, Math.min(x, tx + 1));
         const cy = Math.max(ty, Math.min(y, ty + 1));
         if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) return true;
@@ -141,7 +189,11 @@ export class GameMap {
     return false;
   }
 
-  isHazard(x, y) { return this.hazardSet.has(`${x | 0},${y | 0}`); }
+  isHazard(x, y) {
+    x |= 0; y |= 0;
+    if (y < 0 || y >= this.h || x < 0 || x >= this.w) return false;
+    return this.hazardGrid[y * this.w + x] === 1;
+  }
 
   isPassable(x, y) { return !this.isSolid(x, y); }
 

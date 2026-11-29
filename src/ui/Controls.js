@@ -185,13 +185,16 @@ export class Controls {
   }
 
   setSpecialCooldown(remain) {
+    const ceil = Math.ceil(remain);
+    if (ceil === this.__lastCd) return;
+    this.__lastCd = ceil;
     let overlay = this.specialBtn.querySelector('.cd-overlay');
     if (remain > 0) {
       if (!overlay) {
         overlay = h('div', { class: 'cd-overlay' });
         this.specialBtn.append(overlay);
       }
-      overlay.textContent = Math.ceil(remain);
+      overlay.textContent = ceil;
     } else if (overlay) overlay.remove();
   }
 

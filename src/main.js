@@ -114,6 +114,7 @@ async function main() {
       const urlParams = new URLSearchParams(location.search);
       const roomCode = urlParams.get('join');
       if (roomCode) startGame({ roomCode });
+      else if (location.hash === '#admin' && state.user?.is_admin) showAdmin();
       else showLobby('play');
     } else {
       boot();

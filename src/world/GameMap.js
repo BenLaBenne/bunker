@@ -1,6 +1,10 @@
 // src/world/GameMap.js — Miroir client FORMAT 2 : sols peints, murs-lignes
 // entre les points de la grille + murs-blocs, stations, spawns, collisions,
 // LOS DDA pour le brouillard de guerre (même algorithme que le serveur).
+// Optimisé : grilles typées (solides/arêtes), index de segments par cellule,
+// suivi des changements de brouillard par tuile ET par chunk 8×8 (rendu incrémental).
+
+export const FOG_CHUNK = 8; // taille des chunks de brouillard (tuiles)
 
 const DIRS8 = [[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
 
@@ -20,10 +24,25 @@ export class GameMap {
     }
     this.blocks = new Set();
     for (const b of data.walls?.blocks || []) this.blocks.add(`${b[0]},${b[1]}`);
-    // segments (rendu + collision) + arêtes (LOS / pathfinding)
+
+    // ---- Grilles typées (zéro allocation dans les boucles chaudes) ----
+    this.solidGrid = new Uint8Array(this.w * this.h);
+    for (let y = 0; y < this.h; y++) {
+      const row = this.floorGrid[y];
+      for (let x = 0; x < this.w; x++) {
+        if (row.charCodeAt(x) === 32) this.solidGrid[y * this.w + x] = 1;
+      }
+    }
+    for (const k of this.blocks) {
+      const [bx, by] = k.split(',').map(Number);
+      if (bx >= 0 && by >= 0 && bx < this.w && by < this.h) this.solidGrid[by * this.w + bx] = 1;
+    }
+
+    // segments (rendu + collision) + arêtes typées (LOS / pathfinding)
+    this.vEdges = new Uint8Array((this.w + 1) * this.h);
+    this.hEdges = new Uint8Array(this.w * (this.h + 1));
+    this.segCells = new Array(this.w * this.h);
     this.segments = [];
-    this.vEdges = new Set();   // "X,y" mur entre (X-1,y) et (X,y)
-    this.hEdges = new Set();   // "x,Y" mur entre (x,Y-1) et (x,Y)
     this.__segKeys = new Set();
     for (const s of data.walls?.lines || []) {
       const [a, b, c, d] = s.map(Number);
@@ -46,9 +65,25 @@ export class GameMap {
     const key = `${x1},${y1},${x2},${y2}`;
     if (this.__segKeys.has(key)) return;
     this.__segKeys.add(key);
-    this.segments.push([x1, y1, x2, y2]);
-    if (x1 === x2) { for (let y = y1; y < y2; y++) this.vEdges.add(`${x1},${y}`); }
-    else { for (let x = x1; x < x2; x++) this.hEdges.add(`${x},${y1}`); }
+    const seg = [x1, y1, x2, y2];
+    this.segments.push(seg);
+    if (x1 === x2) {
+      for (let y = y1; y < y2; y++) {
+        this.vEdges[x1 * this.h + y] = 1;
+        this.__regSeg(x1 - 1, y, seg); this.__regSeg(x1, y, seg);
+      }
+    } else {
+      for (let x = x1; x < x2; x++) {
+        this.hEdges[x * (this.h + 1) + y1] = 1;
+        this.__regSeg(x, y1 - 1, seg); this.__regSeg(x, y1, seg);
+      }
+    }
+  }
+
+  __regSeg(x, y, seg) {
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    const i = y * this.w + x;
+    (this.segCells[i] ||= []).push(seg);
   }
 
   nearFloor(x, y) {
@@ -65,19 +100,36 @@ export class GameMap {
 
   isSolid(x, y) {
     if (y < 0 || y >= this.h || x < 0 || x >= this.w) return true;
-    return this.floorGrid[y][x] === ' ' || this.blocks.has(`${x},${y}`);
+    return this.solidGrid[y * this.w + x] === 1;
   }
 
-  edgeBlockedV(X, y) { return this.vEdges.has(`${X},${y}`); }
-  edgeBlockedH(x, Y) { return this.hEdges.has(`${x},${Y}`); }
+  edgeBlockedV(X, y) {
+    if (X < 0 || X > this.w || y < 0 || y >= this.h) return false;
+    return this.vEdges[X * this.h + y] === 1;
+  }
+  edgeBlockedH(x, Y) {
+    if (x < 0 || x >= this.w || Y < 0 || Y > this.h) return false;
+    return this.hEdges[x * (this.h + 1) + Y] === 1;
+  }
 
+  /** Segments proches d'une cellule : index par cellule (dédoublonnage par stamp). */
   segmentsNear(x, y) {
     const out = [];
-    const X0 = x - 1, X1 = x + 2, Y0 = y - 1, Y1 = y + 2;
-    for (const s of this.segments) {
-      const [a, b, c, d] = s;
-      if (a === c) { if (a >= X0 && a <= X1 && d > Y0 && b < Y1) out.push(s); }
-      else { if (b >= Y0 && b <= Y1 && c > X0 && a < X1) out.push(s); }
+    this.__qStamp = (this.__qStamp || 0) + 1;
+    const stamp = this.__qStamp;
+    const x0 = x - 1, x1 = x + 2, y0 = y - 1, y1 = y + 2;
+    for (let cy = y0; cy <= y1; cy++) {
+      if (cy < 0 || cy >= this.h) continue;
+      for (let cx = x0; cx <= x1; cx++) {
+        if (cx < 0 || cx >= this.w) continue;
+        const cell = this.segCells[cy * this.w + cx];
+        if (!cell) continue;
+        for (const s of cell) {
+          if (s.__stamp === stamp) continue;
+          s.__stamp = stamp;
+          out.push(s);
+        }
+      }
     }
     return out;
   }
@@ -87,8 +139,9 @@ export class GameMap {
     const x0 = Math.floor(x - r), x1 = Math.floor(x + r);
     const y0 = Math.floor(y - r), y1 = Math.floor(y + r);
     for (let ty = y0; ty <= y1; ty++) {
+      if (ty < 0 || ty >= this.h) continue;
       for (let tx = x0; tx <= x1; tx++) {
-        if (!this.isSolid(tx, ty)) continue;
+        if (tx < 0 || tx >= this.w || !this.solidGrid[ty * this.w + tx]) continue;
         const cx = Math.max(tx, Math.min(x, tx + 1));
         const cy = Math.max(ty, Math.min(y, ty + 1));
         if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) return true;
@@ -129,43 +182,60 @@ export class GameMap {
     return true;
   }
 
-  /** Met à jour le fog autour d'une position. Retourne true si changé. */
+  /**
+   * Met à jour le fog autour d'une position.
+   * Retourne { chunks:Set<string "cx,cy">, tiles:number[] idx } — vide si rien n'a changé.
+   */
   updateFog(px, py, radius) {
     const grid = this.fog;
-    let changed = false;
+    const changedTiles = [];
+    const dirtyChunks = new Set();
+    const CS = FOG_CHUNK;
+    const markChunk = (x, y) => {
+      dirtyChunks.add(((x / CS) | 0) + ',' + ((y / CS) | 0));
+    };
     const visible = new Set();
     const cx = Math.floor(px), cy = Math.floor(py);
     const R = Math.ceil(radius);
+    const { w, h } = this;
     for (let dy = -R; dy <= R; dy++) {
       for (let dx = -R; dx <= R; dx++) {
         const tx = cx + dx, ty = cy + dy;
-        if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) continue;
+        if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
         if (dx * dx + dy * dy > radius * radius) continue;
-        if (this.los(px, py, tx + 0.5, ty + 0.5)) visible.add(ty * this.w + tx);
+        if (this.los(px, py, tx + 0.5, ty + 0.5)) visible.add(ty * w + tx);
       }
     }
     // murs adjacents (lisibilité des cloisons)
     const wallAdd = [];
     for (const idx of visible) {
-      const x = idx % this.w, y = (idx / this.w) | 0;
+      const x = idx % w, y = (idx / w) | 0;
       for (const [ddx, ddy] of DIRS8) {
         const wx = x + ddx, wy = y + ddy;
-        if (this.isSolid(wx, wy)) wallAdd.push(wy * this.w + wx);
+        if (this.isSolid(wx, wy)) wallAdd.push(wy * w + wx);
       }
     }
-    for (const w of wallAdd) visible.add(w);
+    for (const idx of wallAdd) visible.add(idx);
     for (const idx of visible) {
-      const x = idx % this.w, y = (idx / this.w) | 0;
-      if (grid[y][x] !== 2) { grid[y][x] = 2; changed = true; }
+      const x = idx % w, y = (idx / w) | 0;
+      if (grid[y][x] !== 2) {
+        grid[y][x] = 2;
+        changedTiles.push(idx);
+        markChunk(x, y);
+      }
     }
     if (this.prevVisible) {
       for (const idx of this.prevVisible) {
-        const x = idx % this.w, y = (idx / this.w) | 0;
-        if (grid[y][x] === 2 && !visible.has(idx)) { grid[y][x] = 1; changed = true; }
+        const x = idx % w, y = (idx / w) | 0;
+        if (grid[y][x] === 2 && !visible.has(idx)) {
+          grid[y][x] = 1;
+          changedTiles.push(idx);
+          markChunk(x, y);
+        }
       }
     }
     this.prevVisible = visible;
-    return changed;
+    return { chunks: dirtyChunks, tiles: changedTiles };
   }
 
   fogState(x, y) {

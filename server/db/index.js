@@ -72,8 +72,10 @@ export async function createDb() {
     const { default: fs } = await import('node:fs');
     const dir = new URL('../../data/', import.meta.url).pathname;
     fs.mkdirSync(dir, { recursive: true });
-    impl = new SqliteDb(path.join(dir, 'bunker.db'));
-    console.log('[db] SQLite connecté (développement local) — configurez DATABASE_URL pour PostgreSQL');
+    // SQLITE_FILE : chemin personnalisé (tests, DB jetable) — sinon data/bunker.db
+    const file = process.env.SQLITE_FILE || path.join(dir, 'bunker.db');
+    impl = new SqliteDb(file);
+    console.log(`[db] SQLite connecté (${file}) — configurez DATABASE_URL pour PostgreSQL`);
   }
   db.dialect = impl.dialect;
   db.query = impl.query.bind(impl);

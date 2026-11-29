@@ -1,5 +1,8 @@
 // src/ui/HUD.js — Interface de jeu : vie, armure, chrono, progression BUNKER,
 // vivants, mini-carte, kill feed, overlay mort. 100% DOM (lisibilité mobile).
+// OPTIMISÉ : écritures DOM seulement quand la valeur change ; mini-carte en 3
+// calques (base cuite 1× + fog incrémental + dynamique) → coût O(1) par refresh
+// même sur des maps immenses.
 import { h } from './dom.js';
 import { t } from './i18n.js';
 
@@ -11,14 +14,20 @@ export class HUD {
     this.build();
     this.minimapCtx = null;
     this.lastHurt = 0;
+    // caches anti-reflow DOM
+    this.c = { hp: -1, armor: -1, alive: -1, progress: -1, timer: '', status: '', dead: null };
+    this.map = null;
+    this.baseCv = null;   // carte cuite (sols + murs) 1px/tuile
+    this.fogCv = null;    // overlay brouillard incrémental 1px/tuile
+    this.lastFog = null;  // snapshot de l'état fog peint sur fogCv
   }
 
   build() {
     // ---- gauche : vie / armure / statuts
     this.hudLeft = h('div', { class: 'hud-left' },
       h('div', { class: 'hud-bars' },
-        h('div', { class: 'bar hp' }, h('div', { class: 'fill', id: 'hp-fill' }), h('div', { class: 'bar-label' }, 'HP')),
-        h('div', { class: 'bar armor' }, h('div', { class: 'fill', id: 'armor-fill' }), h('div', { class: 'bar-label' }, '🛡 ARMURE'))
+        h('div', { class: 'bar hp' }, this.hpFill = h('div', { class: 'fill', id: 'hp-fill' }), h('div', { class: 'bar-label' }, 'HP')),
+        h('div', { class: 'bar armor' }, this.armorFill = h('div', { class: 'fill', id: 'armor-fill' }), h('div', { class: 'bar-label' }, '🛡 ARMURE'))
       ),
       this.status = h('div', { class: 'hud-status', id: 'hud-status' }, '')
     );
@@ -51,36 +60,102 @@ export class HUD {
   show() { this.root.classList.remove('hidden'); }
   hide() { this.root.classList.add('hidden'); }
 
-  updateSelf(me) {
-    document.getElementById('hp-fill').style.width = `${Math.max(0, me.hp / me.maxHp * 100)}%`;
-    document.getElementById('armor-fill').style.width = `${Math.max(0, me.armor)}%`;
-    if (!me.alive) {
-      this.deadOverlay.classList.remove('hidden');
-    } else {
-      this.deadOverlay.classList.add('hidden');
+  /** Cuit la base de la mini-carte (sols + murs-lignes) — 1px par tuile. */
+  setMap(map) {
+    this.map = map;
+    this.c = { hp: -1, armor: -1, alive: -1, progress: -1, timer: '', status: '', dead: null };
+    const cv = this.baseCv = document.createElement('canvas');
+    cv.width = map.w; cv.height = map.h;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#07090b';
+    ctx.fillRect(0, 0, map.w, map.h);
+    for (let y = 0; y < map.h; y++) {
+      const row = map.floorGrid[y];
+      for (let x = 0; x < map.w; x++) {
+        const ch = row[x];
+        if (ch === ' ') continue;
+        ctx.fillStyle = ch === 'c' ? '#45433c' : ch === 'g' ? '#2e383d' : ch === 'x' ? '#5a5030' : '#3a4449';
+        ctx.fillRect(x, y, 1, 1);
+      }
     }
-    if (me.repairing) {
-      this.status.textContent = '🔧 ' + t('interact_repair') + '…';
-      this.status.className = 'hud-status evac';
-    } else {
-      this.status.textContent = '';
+    ctx.strokeStyle = 'rgba(210,225,235,0.55)';
+    ctx.lineWidth = 1;
+    for (const [x1, y1, x2, y2] of map.segments) {
+      ctx.beginPath(); ctx.moveTo(x1 + 0.5, y1 + 0.5); ctx.lineTo(x2 + 0.5, y2 + 0.5); ctx.stroke();
+    }
+    // overlay fog : transparent au départ, peint au fur et à mesure de l'exploration
+    const fv = this.fogCv = document.createElement('canvas');
+    fv.width = map.w; fv.height = map.h;
+    this.lastFog = new Uint8Array(map.w * map.h);
+  }
+
+  /** Peint les transitions de brouillard (appelé avec les tuiles changées). */
+  updateFogTiles(map, tiles) {
+    if (!this.fogCv || !tiles?.length) return;
+    const ctx = this.fogCv.getContext('2d');
+    const w = map.w;
+    for (const idx of tiles) {
+      const st = map.fog[(idx / w) | 0][idx % w];
+      const last = this.lastFog[idx];
+      if (st === last) continue;
+      const x = idx % w, y = (idx / w) | 0;
+      if (st === 2) {
+        ctx.clearRect(x, y, 1, 1);
+      } else { // 1 = exploré (assombri), 0 = inconnu (opaque)
+        ctx.fillStyle = st === 1 ? 'rgba(4,6,8,0.78)' : 'rgba(4,6,8,0.97)';
+        ctx.fillRect(x, y, 1, 1);
+      }
+      this.lastFog[idx] = st;
+    }
+  }
+
+  updateSelf(me) {
+    const hp = Math.max(0, me.hp / me.maxHp * 100);
+    if (Math.abs(hp - this.c.hp) > 0.4) {
+      this.c.hp = hp;
+      this.hpFill.style.width = `${hp}%`;
+    }
+    const armor = Math.max(0, me.armor);
+    if (armor !== this.c.armor) {
+      this.c.armor = armor;
+      this.armorFill.style.width = `${armor}%`;
+    }
+    if (this.c.dead !== me.alive) {
+      this.c.dead = me.alive;
+      this.deadOverlay.classList.toggle('hidden', !!me.alive);
+    }
+    const status = me.repairing ? '🔧 ' + t('interact_repair') + '…' : '';
+    if (status !== this.c.status) {
+      this.c.status = status;
+      this.status.textContent = status;
+      this.status.className = status ? 'hud-status evac' : 'hud-status';
     }
   }
 
   updateSnap(snap, cfg, lang) {
     const me = snap.me;
     this.updateSelf(me);
-    this.alive.textContent = snap.alive;
-    this.progressFill.style.width = `${snap.progress}%`;
-    // chrono de la partie
-    const timer = this.timer;
-    timer.classList.remove('danger');
+    if (snap.alive !== this.c.alive) {
+      this.c.alive = snap.alive;
+      this.alive.textContent = snap.alive;
+    }
+    if (snap.progress !== this.c.progress) {
+      this.c.progress = snap.progress;
+      this.progressFill.style.width = `${snap.progress}%`;
+    }
+    // chrono de la partie (string cachée)
     const left = Math.max(0, snap.remain ?? 0);
-    timer.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    if (left <= 30) timer.classList.add('danger');
-    if (snap.me.alive && snap.alive <= 2) {
-      this.status.textContent = '⚔ ' + t('last_alive_hint');
-      this.status.className = 'hud-status rad-warn';
+    const str = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (str !== this.c.timer) {
+      this.c.timer = str;
+      this.timer.textContent = str;
+      this.timer.classList.toggle('danger', left <= 30);
+    }
+    const lastAlive = snap.me.alive && snap.alive <= 2 ? '⚔ ' + t('last_alive_hint') : '';
+    if (lastAlive !== this.c.status) {
+      this.c.status = lastAlive;
+      this.status.textContent = lastAlive;
+      this.status.className = lastAlive ? 'hud-status rad-warn' : 'hud-status';
     }
   }
 
@@ -91,37 +166,18 @@ export class HUD {
     while (this.killfeed.children.length > 5) this.killfeed.firstChild.remove();
   }
 
-  /** Mini-carte : bunker exploré (sols + murs-lignes), stations, joueur. */
+  /** Mini-carte : compose base cuite + fog incrémental + stations + joueur. */
   drawMinimap(map, selfPos, stations, snap) {
+    if (!this.baseCv) this.setMap(map);
     const ctx = this.minimapCtx || (this.minimapCtx = this.minimapCanvas.getContext('2d'));
     const w = this.minimapCanvas.width, hgt = this.minimapCanvas.height;
-    const sx = w / map.w, sy = hgt / map.h;
+    ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#07090b';
     ctx.fillRect(0, 0, w, hgt);
-    for (let y = 0; y < map.h; y++) {
-      for (let x = 0; x < map.w; x++) {
-        const fstate = map.fogState(x, y);
-        if (fstate === 0) continue;
-        const ch = map.tile(x, y);
-        let color = '#3a4449';
-        if (ch === 'c') color = '#45433c';
-        else if (ch === 'g') color = '#2e383d';
-        else if (ch === 'x') color = '#5a5030';
-        if (fstate === 1) color = shadeHex(color, -30);
-        ctx.fillStyle = color;
-        ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
-      }
-    }
-    // murs-lignes
-    ctx.strokeStyle = 'rgba(210,225,235,0.55)';
-    ctx.lineWidth = 1;
-    for (const [x1, y1, x2, y2] of map.segments) {
-      ctx.beginPath();
-      ctx.moveTo(x1 * sx, y1 * sy);
-      ctx.lineTo(x2 * sx, y2 * sy);
-      ctx.stroke();
-    }
-    // stations connues
+    ctx.drawImage(this.baseCv, 0, 0, w, hgt);
+    ctx.drawImage(this.fogCv, 0, 0, w, hgt);
+    const sx = w / map.w, sy = hgt / map.h;
+    // stations connues (peu nombreuses → boucle directe)
     for (const st of stations) {
       const fstate = map.fogState(st.x, st.y);
       if (fstate === 0) continue;
@@ -135,12 +191,4 @@ export class HUD {
       ctx.fillRect(selfPos.x * sx - 2, selfPos.y * sy - 2, 5, 5);
     }
   }
-}
-
-function shadeHex(hex, amt) {
-  const n = parseInt(hex.slice(1), 16);
-  const r = Math.max(0, Math.min(255, ((n >> 16) & 255) + amt));
-  const g = Math.max(0, Math.min(255, ((n >> 8) & 255) + amt));
-  const b = Math.max(0, Math.min(255, (n & 255) + amt));
-  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
 }
