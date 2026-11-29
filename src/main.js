@@ -3,6 +3,7 @@
 import { api } from './api.js';
 import { Net } from './net.js';
 import { Menu } from './ui/Menu.js';
+import { Admin } from './ui/Admin.js';
 import { HUD } from './ui/HUD.js';
 import { Renderer } from './game/Renderer.js';
 import { makeTextures } from './game/textures.js';
@@ -20,10 +21,11 @@ async function boot() {
     JSON.parse(localStorage.getItem('bunker_settings') || '{}')
   );
   const isTouch = ('ontouchstart' in window) && window.matchMedia('(pointer: coarse)').matches;
-  // 'auto' → joysticks BrawlStars partout (PC inclus) · 'pc' → souris + clavier
+  // 'auto' → PC = souris+clavier (SANS joysticks) · mobile = joysticks BrawlStars
   const resolveMode = (val) => {
-    const v = val === 'mobile' ? 'joystick' : (val || 'auto');
-    return v === 'pc' ? 'mouse' : 'joystick';
+    if (val === 'joystick' || val === 'mobile') return 'joystick';
+    if (val === 'pc' || val === 'mouse') return 'mouse';
+    return isTouch ? 'joystick' : 'mouse';   // auto : selon l'appareil
   };
 
   // ---- Pixi ----
@@ -51,7 +53,9 @@ async function boot() {
   const net = new Net();
   const hud = new HUD($('hud'), {
     onQuit: () => leaveMatch(),
-    onContinue: () => finishMatch()
+    onContinue: () => finishMatch(),
+    onSpecPrev: () => scene && scene.spectateCycle(-1),
+    onSpecNext: () => scene && scene.spectateCycle(1)
   });
   hud.attachControls(controls);
   const scene = new GameScene(app, renderer, fx, hud, controls, net, settings);
@@ -63,6 +67,15 @@ async function boot() {
 
   function applyMode() {
     controls.setMode(resolveMode(settings.controls), isTouch);
+    hud.setControlsMode(controls.mode);   // pas de joysticks affichés en mode souris
+    // En pleine partie : rafraîchit le rappel des touches sans attendre le match suivant
+    if (scene && scene.active) {
+      hud.setMobile(controls.isTouch);
+      hud.setHint(!controls.isTouch ? (controls.mode === 'mouse'
+        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER'
+        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER')
+        : '');
+    }
   }
 
   async function refreshFighters() {
@@ -105,6 +118,7 @@ async function boot() {
       user = null; fightersData = null;
       menu.showAuth();
     },
+    onAdmin: () => admin.open(),
     onCancelQueue: () => { net.leave(); menu.showMain(); },
     onSettings: (s) => {
       Object.assign(settings, s);
@@ -117,6 +131,12 @@ async function boot() {
     }
   });
   menu.applySettings(settings);
+
+  // ---- Panneau admin (is_admin = 1) : users, fighters, cartes + éditeur ----
+  const admin = new Admin({
+    toast: (m) => menu.toast(m),
+    onExit: () => menu.showMain()
+  });
 
   function applyQuality() {
     const q = settings.quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2);

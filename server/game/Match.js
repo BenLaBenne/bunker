@@ -6,7 +6,7 @@
 
 import { CFG } from './const.js';
 import { FIGHTERS, fighterById, trophiesForRank } from './fighters.js';
-import { walls, bushes, crates as mapCrates, spawns, moveCircle, pointInBush, rayWall, losClear, blockedAt } from './map.js';
+import { buildDefaultMap, activateMap, moveCircle, pointInBush, rayWall, losClear, blockedAt } from './map.js';
 import { Bots } from './Bots.js';
 
 const TAU = Math.PI * 2;
@@ -17,7 +17,8 @@ const rnd = (v) => (Math.random() * 2 - 1) * v;
 const KIND_IDX = { p: 0, lob: 1, rail: 2, dart: 3 };   // encodage compact des balles
 
 export class Match {
-  constructor(id, humans) {
+  /** mapDef : carte validée (finalizeMap) issue du pool GameServer — défaut si absente. */
+  constructor(id, humans, mapDef = null) {
     this.id = id;
     this.state = 'play';
     this.time = 0;
@@ -25,7 +26,11 @@ export class Match {
     this.units = [];
     this.bullets = [];
     this.cubes = [];
-    this.crates = mapCrates.map((c, i) => ({ id: i, x: c.x, y: c.y, hp: c.hp, cubes: c.cubes }));
+    this.mapDef = mapDef || buildDefaultMap();
+    // Caisses vivantes : les MÊMES références sont activées côté collisions
+    // (une caisse détruite redevient traversable pour balles + bots).
+    this.crates = this.mapDef.crates.map((c, i) => ({ id: i, x: c.x, y: c.y, hp: CFG.CRATE_HP, cubes: c.cubes || 1 }));
+    activateMap(this.mapDef, this.crates);
     this.events = [];
     this.zone = { x: 1200, y: 1200, r: 1160, st: 0 };
     this.results = null;
@@ -43,7 +48,8 @@ export class Match {
 
   addUnit(h, i) {
     const F = fighterById(h.fighter || 'ranger');
-    const [x, y] = spawns[i % spawns.length];
+    const sp = this.mapDef.spawns;
+    const [x, y] = sp[i % sp.length];
     const u = {
       id: this.nextId++,
       uname: h.uname || ('Bot-' + i),
@@ -606,5 +612,3 @@ export class Match {
     return snap;
   }
 }
-
-export { walls, bushes };

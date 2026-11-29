@@ -23,6 +23,7 @@ function makeLab(fighterId) {
     m.units[i].x = x; m.units[i].y = y;
     m.units[i].in = { mx: 0, my: 0, ax: -1, ay: 0, ad: 0.5, s: 0, g: 0 };
     m.units[i].bot = null;                     // cobayes passifs (pas d'IA)
+    m.units[i].hp = 10000; m.units[i].mhp = 10000; // PV FIXES élevés : ne meurent pas → timing de charge stable
   }
   return m;
 }

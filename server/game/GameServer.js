@@ -8,7 +8,8 @@ import { getUserByToken } from '../auth.js';
 import { Match } from './Match.js';
 import { CFG, UNIT_COLORS, BOT_NAMES } from './const.js';
 import { FIGHTERS, fighterById, unlockedIds } from './fighters.js';
-import { walls, bushes, crates as mapCrates, spawns } from './map.js';
+import { buildDefaultMap, finalizeMap } from './map.js';
+import { runtime } from './state.js';
 
 const TICK_MS = Math.round(1000 / CFG.TICK_HZ);
 const SNAP_EVERY = Math.round(CFG.TICK_HZ / CFG.SNAP_HZ);
@@ -20,6 +21,25 @@ export function startGameServer(httpServer) {
   let lobby = [];
   let lobbyTimer = null, lobbyCd = 0;
   let match = null, matchTimer = null, matchId = 0;
+
+  // ---- Pool de cartes (cartes admin publiées en BDD, fallback bunker défaut) ----
+  let mapPool = [buildDefaultMap()];
+  async function refreshMaps() {
+    try {
+      const rows = await db.query('SELECT name, data FROM maps WHERE published = 1');
+      const list = [];
+      for (const r of rows) {
+        try {
+          const raw = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+          list.push(finalizeMap({ ...raw, name: r.name }));
+        } catch { console.warn('[game] carte BDD illisible ignorée :', r.name); }
+      }
+      if (list.length) mapPool = list;
+      console.log(`[game] pool de cartes : ${list.length} publiée(s)`);
+    } catch (err) { console.warn('[game] refreshMaps :', err.message); }
+  }
+  runtime.refreshMaps = refreshMaps;
+  refreshMaps();
 
   wss.on('connection', (ws, req) => {
     conns.add(ws);
@@ -145,8 +165,10 @@ export function startGameServer(httpServer) {
       fighter: c.player.fighter || 'ranger'
     }));
     lobby = [];
-    match = new Match(matchId, humans);
-    console.log(`[game] Match #${matchId} — ${humans.length} humain(s) + ${match.units.length - humans.length} bots`);
+    // Carte tirée au sort parmi les cartes publiées (défaut : bunker original)
+    const mapDef = mapPool[Math.floor(Math.random() * mapPool.length)] || buildDefaultMap();
+    match = new Match(matchId, humans, mapDef);
+    console.log(`[game] Match #${matchId} — ${humans.length} humain(s) + ${match.units.length - humans.length} bots — carte « ${match.mapDef.name} »`);
 
     const roster = match.units.map(u => ({ id: u.id, uname: u.uname, bot: u.isBot,
       color: u.colorIdx, fighter: u.fighter }));
@@ -167,10 +189,12 @@ export function startGameServer(httpServer) {
       t: 'match',
       id: matchId,
       map: {
-        world: CFG.WORLD,
-        walls, bushes,
+        world: match.mapDef.world,
+        name: match.mapDef.name,
+        walls: match.mapDef.walls,
+        bushes: match.mapDef.bushes,
         crates: match.crates.map(c => ({ id: c.id, x: c.x, y: c.y })),
-        spawns
+        spawns: match.mapDef.spawns
       },
       fighters: FIGHTERS,                     // stats complètes : source unique serveur
       cfg: {

@@ -47,8 +47,27 @@ export function schemaStatements(dialect) {
      cubes INTEGER DEFAULT 0, rank INTEGER DEFAULT 0, survived_s INTEGER DEFAULT 0, won SMALLINT DEFAULT 0,
      PRIMARY KEY (match_id, user_id)`);
 
+  T('fighters',
+    `id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT DEFAULT '',
+     trophies INTEGER DEFAULT 0, color TEXT DEFAULT '#4aa3ff',
+     hp INTEGER DEFAULT 3600, speed INTEGER DEFAULT 220, ammo INTEGER DEFAULT 3,
+     reload REAL DEFAULT 1.5, scale REAL DEFAULT 1, descr TEXT DEFAULT '',
+     attack TEXT DEFAULT '{}', super TEXT DEFAULT '{}', sort INTEGER DEFAULT 0`,
+    `id VARCHAR(16) PRIMARY KEY, name VARCHAR(24) NOT NULL, role VARCHAR(24) DEFAULT '',
+     trophies INTEGER DEFAULT 0, color VARCHAR(9) DEFAULT '#4aa3ff',
+     hp INTEGER DEFAULT 3600, speed INTEGER DEFAULT 220, ammo INTEGER DEFAULT 3,
+     reload REAL DEFAULT 1.5, scale REAL DEFAULT 1, descr TEXT DEFAULT '',
+     attack TEXT DEFAULT '{}', super TEXT DEFAULT '{}', sort INTEGER DEFAULT 0`);
+
+  T('maps',
+    `id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, data TEXT NOT NULL,
+     published INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT`,
+    `id SERIAL PRIMARY KEY, name VARCHAR(32) NOT NULL, data TEXT NOT NULL,
+     published SMALLINT DEFAULT 0, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ`);
+
   S.push('CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);');
   S.push('CREATE INDEX IF NOT EXISTS idx_users_trophies ON users(trophies);');
+  S.push('CREATE INDEX IF NOT EXISTS idx_maps_published ON maps(published);');
   return S;
 }
 
@@ -80,6 +99,10 @@ export async function migrateColumns(db) {
   await add('users', 'matches', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
   // Route des Trophées : fighter sélectionné (persisté entre les sessions)
   await add('users', 'fighter', "TEXT DEFAULT 'ranger'", "TEXT DEFAULT 'ranger'");
+  // Panneau admin : flags présents même sur les bases plus anciennes
+  await add('users', 'is_admin', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0');
+  await add('users', 'banned', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0');
+  await add('users', 'trophies', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0');
 }
 
 /** Sauvegarde complète au boot. */

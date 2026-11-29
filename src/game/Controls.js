@@ -37,6 +37,10 @@ export class Controls {
 
     this.keys = new Set();
     this._ctx = (e) => e.preventDefault();
+
+    // Spectateur : tap/clic sur le canvas → observer le joueur visé
+    this.spectating = false;
+    this.onCanvasTap = null;
   }
 
   setMode(mode, isTouch) { this.mode = mode === 'mouse' ? 'mouse' : 'joystick'; this.isTouch = !!isTouch; }
@@ -110,6 +114,10 @@ export class Controls {
 
   // ---------- Pointeurs canvas ----------
   onDown(e) {
+    if (this.spectating) {
+      if (this.onCanvasTap) this.onCanvasTap(e.clientX, e.clientY);
+      return;
+    }
     if (this.mode === 'mouse') return;             // la souris classique n'utilise pas de joysticks
     if (e.pointerType !== 'mouse' && e.cancelable) e.preventDefault();
     const W = window.innerWidth;

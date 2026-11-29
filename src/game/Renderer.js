@@ -136,7 +136,11 @@ export class Renderer {
       body.anchor.set(0.5); body.tint = colors[r.color % colors.length];
       const nose = new PIXI.Sprite(this.tex.nose);
       nose.anchor.set(0, 0.5);
-      const gun = new PIXI.Sprite(this.tex['gun_' + (F ? F.id : 'ranger')] || this.tex.gun_ranger);
+      // Arme : texture dédiée au fighter, sinon par TYPE d'attaque, sinon standard
+      // (les fighters créés par l'admin ont une arme selon leur type d'attaque)
+      const gunId = F ? (this.tex['gun_' + F.id] ? F.id
+        : (F.attack && this.tex['gun_' + F.attack.kind] ? F.attack.kind : 'ranger')) : 'ranger';
+      const gun = new PIXI.Sprite(this.tex['gun_' + gunId] || this.tex.gun_ranger);
       gun.anchor.set(0, 0.5);
       const flash = new PIXI.Sprite(this.tex.flash);
       flash.anchor.set(0.5); flash.alpha = 0; flash.tint = 0xffffff;
@@ -299,7 +303,11 @@ export class Renderer {
     if (!show) return;
     const { shape = 'cone', spread = 0.2, range = 560, dist = 1, radius = 90 } = opts;
     const color = opts.superMode ? 0xc46bff : 0xffd23e;
-    const far = Math.max(60, range * Math.min(1.06, Math.max(0.2, dist)));
+    let far = Math.max(60, range * Math.min(1.06, Math.max(0.2, dist)));
+    // Visée intuitive : la ligne s'arrête au premier mur (déjà calculé par la scène)
+    if (opts.wallDist && (shape === 'line' || shape === 'cone')) {
+      far = Math.min(far, Math.max(48, opts.wallDist));
+    }
 
     if (shape === 'circle') {
       // Grenade : point d'impact + trajectoire pointillée

@@ -66,6 +66,87 @@ async function main() {
   });
   ok('sélection du RANGER acceptée', selOk.status === 200 && (await selOk.json()).ok === true);
 
+  // 4c. ADMIN (le premier inscrit sur une base neuve est admin : is_admin = 1)
+  const H = { 'Content-Type': 'application/json', Cookie: cookie };
+  const admUsers = await fetch(BASE + '/api/admin/users', { headers: { Cookie: cookie } });
+  ok('admin: GET /api/admin/users', admUsers.status === 200);
+  const usersData = await admUsers.json();
+  const meAdmin = (usersData.users || []).find(u => u.uname === UNAME);
+  ok('admin: 1er inscrit = admin', !!meAdmin && meAdmin.is_admin === true);
+  const setTr = await fetch(`${BASE}/api/admin/users/${meAdmin.id}/trophies`,
+    { method: 'POST', headers: H, body: JSON.stringify({ trophies: 200 }) });
+  ok('admin: trophées forcés à 200', setTr.status === 200);
+  const f200 = await (await fetch(BASE + '/api/fighters', { headers: { Cookie: cookie } })).json();
+  ok('admin: 4 fighters débloqués à 200 trophées', f200.unlocked.length === 4, f200.unlocked.join(','));
+
+  // CRUD fighter : créer → visible → modifier → supprimer
+  const NEO = {
+    id: 'neo', name: 'NEO', role: 'Test', trophies: 0, color: '#ff6ea0',
+    hp: 3000, speed: 240, ammo: 2, reload: 1.1, scale: 1, desc: 'Fighter de test e2e',
+    attack: { kind: 'shotgun', name: 'Fusil test', dmg: 260, pellets: 6, spread: 0.22,
+      speed: 820, range: 470, cd: 0.5, r: 12 },
+    super: { kind: 'charge', name: 'DASH TEST', dmg: 800, dist: 400, speed: 1000,
+      charge: 5000, desc: 'Dash de test' }
+  };
+  const createF = await fetch(BASE + '/api/admin/fighters',
+    { method: 'POST', headers: H, body: JSON.stringify({ fighter: NEO }) });
+  ok('admin: création fighter NEO', createF.status === 200);
+  const fNeo = await (await fetch(BASE + '/api/fighters', { headers: { Cookie: cookie } })).json();
+  const neoRow = fNeo.fighters.find(f => f.id === 'neo');
+  ok('fighter NEO visible + débloqué (0 trophée requis)', !!neoRow && fNeo.unlocked.includes('neo'),
+    neoRow ? `${neoRow.hp} PV` : '');
+  ok('fighter NEO : stats uniques bien reçues', !!neoRow && neoRow.hp === 3000 && neoRow.speed === 240);
+  const selNeo = await fetch(BASE + '/api/fighter',
+    { method: 'POST', headers: H, body: JSON.stringify({ fighter: 'neo' }) });
+  ok('sélection du NEO acceptée', selNeo.status === 200);
+  NEO.attack.dmg = 300;
+  const updF = await fetch(BASE + '/api/admin/fighters',
+    { method: 'POST', headers: H, body: JSON.stringify({ fighter: NEO }) });
+  ok('admin: modification fighter NEO', updF.status === 200);
+  const fNeo2 = await (await fetch(BASE + '/api/fighters', { headers: { Cookie: cookie } })).json();
+  ok('modification appliquée (dmg 300)', fNeo2.fighters.find(f => f.id === 'neo')?.attack?.dmg === 300);
+  const delF = await fetch(BASE + '/api/admin/fighters/neo/delete', { method: 'POST', headers: H });
+  ok('admin: suppression fighter NEO', delF.status === 200);
+  const fDel = await (await fetch(BASE + '/api/fighters', { headers: { Cookie: cookie } })).json();
+  ok('roster revenu à 6 fighters', fDel.fighters.length === 6, `${fDel.fighters.length}`);
+  ok('fighter du joueur réinitialisé après suppression', fDel.selected === 'ranger', fDel.selected);
+  const badF = await fetch(BASE + '/api/admin/fighters',
+    { method: 'POST', headers: H, body: JSON.stringify({ fighter: { ...NEO, id: 'BAD ID!' } }) });
+  ok('fighter avec id invalide refusé (400)', badF.status === 400);
+
+  // CRUD cartes : liste seedée → créer brouillon → publier → supprimer
+  const maps0 = await (await fetch(BASE + '/api/admin/maps', { headers: { Cookie: cookie } })).json();
+  ok('admin: carte « Bunker » seedée', maps0.maps.length >= 1, `${maps0.maps.length} carte(s)`);
+  const saveMap = await fetch(BASE + '/api/admin/maps', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({ map: {
+      name: 'Test Arena',
+      data: { walls: [[600, 600, 300, 30], [600, 900, 30, 300]], bushes: [[1500, 1500, 200, 140]],
+        crates: [{ x: 400, y: 400 }, { x: 2000, y: 2000 }] }
+    } })
+  });
+  ok('admin: création carte Test Arena', saveMap.status === 200);
+  const maps1 = await (await fetch(BASE + '/api/admin/maps', { headers: { Cookie: cookie } })).json();
+  const tm = maps1.maps.find(m => m.name === 'Test Arena');
+  ok('carte créée en brouillon (non publiée)', !!tm && tm.published === false);
+  if (tm) {
+    await fetch(`${BASE}/api/admin/maps/${tm.id}/publish`,
+      { method: 'POST', headers: H, body: JSON.stringify({ published: true }) });
+    const maps2 = await (await fetch(BASE + '/api/admin/maps', { headers: { Cookie: cookie } })).json();
+    ok('carte publiée', maps2.maps.find(m => m.id === tm.id)?.published === true);
+    const delMap = await fetch(`${BASE}/api/admin/maps/${tm.id}/delete`, { method: 'POST', headers: H });
+    ok('carte supprimée', delMap.status === 200);
+  }
+
+  // Un joueur NON admin n'a aucun accès
+  const reg2 = await fetch(BASE + '/api/auth/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uname: UNAME + 'b', pword: 'test1234' })
+  });
+  const c2 = (reg2.headers.get('set-cookie') || '').split(';')[0];
+  const forbidden = await fetch(BASE + '/api/admin/users', { headers: { Cookie: c2 } });
+  ok('non-admin → 403 ADMIN_REQUIRED', forbidden.status === 403);
+
   // 5. WebSocket
   const wsUrl = BASE.replace(/^http/, 'ws') + '/ws';
   const ws = new WebSocket(wsUrl, { headers: { Cookie: cookie } });

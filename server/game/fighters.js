@@ -1,8 +1,11 @@
 // server/game/fighters.js — Roster des fighters, chacun UNIQUE : PV, vitesse,
 // munitions, type d'attaque, super, dégâts, portée. Débloqués via la route des
-// Trophées (seuils croissants). Source unique partagée serveur → clients.
+// Trophées (seuils croissants). Persistés en BDD (table `fighters`, seed auto) :
+// l'admin peut créer / modifier / supprimer des fighters via le panneau admin.
+// Source unique partagée serveur → clients (payload match + /api/fighters).
 
-export const FIGHTERS = [
+// ---------- Defaults (seed — 6 fighters de base) ----------
+export const DEFAULT_FIGHTERS = [
   {
     id: 'ranger', name: 'RANGER', role: 'Équilibré', trophies: 0, color: 0x4aa3ff,
     hp: 3600, speed: 220, ammo: 3, reload: 1.5, scale: 1.0,
@@ -39,7 +42,7 @@ export const FIGHTERS = [
     super: { kind: 'lob', name: 'MÉGA-BOMBE', dmg: 1300, radius: 175, speed: 700,
       range: 720, r: 16, charge: 6000, poison: false,
       desc: 'Explosion massive par-dessus les murs' },
-    desc: 'Bombardier : ses grenades passent au-dessus des murs. Personne n\'est à l\'abri.'
+    desc: "Bombardier : ses grenades passent au-dessus des murs. Personne n'est à l'abri."
   },
   {
     id: 'tank', name: 'TANK', role: 'Corps à corps', trophies: 250, color: 0xff9d2e,
@@ -58,9 +61,191 @@ export const FIGHTERS = [
     super: { kind: 'lob', name: 'NUÉE TOXIQUE', dmg: 500, radius: 150, speed: 700,
       range: 640, r: 15, charge: 5600, poison: { dps: 140, dur: 3 },
       desc: 'Bombe à poison : zone contaminée, dégâts continus' },
-    desc: 'L\'assassin la plus rapide du bunker : dards de poison qui rongent la vie.'
+    desc: "L'assassin la plus rapide du bunker : dards de poison qui rongent la vie."
   }
 ];
+
+// ---------- Roster actif (rechargé depuis la BDD au boot + après CRUD admin) ----------
+export let FIGHTERS = DEFAULT_FIGHTERS.slice();
+
+const ATK_KINDS = ['single', 'shotgun', 'darts', 'lob', 'melee'];
+const SUP_KINDS = ['barrage', 'charge', 'rail', 'lob', 'leap'];
+const clampN = (v, lo, hi, dflt) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
+};
+const clampI = (v, lo, hi, dflt) => Math.round(clampN(v, lo, hi, dflt));
+
+/** Couleur en hex `#rrggbb` (accepte int 0x… ou string). */
+export function colorHex(c) {
+  if (typeof c === 'number' && Number.isFinite(c)) return '#' + c.toString(16).padStart(6, '0');
+  const s = String(c || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+  if (/^[0-9a-fA-F]{6}$/.test(s)) return '#' + s.toLowerCase();
+  return '#4aa3ff';
+}
+const colorInt = (c) => parseInt(colorHex(c).slice(1), 16);
+
+function safeJson(s, dflt) {
+  try {
+    const v = typeof s === 'string' ? JSON.parse(s) : s;
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : dflt;
+  } catch { return dflt; }
+}
+
+function normalizeAttack(a) {
+  a = a && typeof a === 'object' ? a : {};
+  const kind = String(a.kind || 'single');
+  if (!ATK_KINDS.includes(kind)) return null;
+  const atk = {
+    kind,
+    name: String(a.name || 'Attaque').slice(0, 24),
+    dmg: clampI(a.dmg, 20, 3000, 500),
+    speed: clampI(a.speed, 300, 1600, 850),
+    range: clampI(a.range, 90, 1400, 600),
+    cd: clampN(a.cd, 0.15, 3, 0.5)
+  };
+  if (kind === 'single') {
+    atk.spread = clampN(a.spread, 0, 0.3, 0.04);
+    atk.r = clampI(a.r, 6, 20, 12);
+  }
+  if (kind === 'shotgun' || kind === 'darts') {
+    atk.pellets = clampI(a.pellets, 2, 12, 5);
+    atk.spread = clampN(a.spread, 0.02, 0.6, 0.2);
+    atk.r = clampI(a.r, 6, 20, 12);
+  }
+  if (kind === 'darts' && a.poison && typeof a.poison === 'object') {
+    atk.poison = { dps: clampI(a.poison.dps, 10, 400, 110), dur: clampN(a.poison.dur, 1, 6, 3) };
+  }
+  if (kind === 'lob') {
+    atk.radius = clampI(a.radius, 60, 260, 95);
+    atk.r = clampI(a.r, 8, 20, 13);
+  }
+  if (kind === 'melee') {
+    atk.radius = clampI(a.radius, 90, 260, 155);
+    atk.arc = clampN(a.arc, 0.6, 3, 1.3);
+  }
+  return atk;
+}
+
+function normalizeSuper(s) {
+  s = s && typeof s === 'object' ? s : {};
+  const kind = String(s.kind || 'barrage');
+  if (!SUP_KINDS.includes(kind)) return null;
+  const sup = {
+    kind,
+    name: String(s.name || 'SUPER').slice(0, 24),
+    desc: String(s.desc || '').slice(0, 120),
+    dmg: clampI(s.dmg, 20, 4000, 600),
+    charge: clampI(s.charge, 1000, 20000, 6000)
+  };
+  if (kind === 'barrage') {
+    sup.pellets = clampI(s.pellets, 2, 14, 7);
+    sup.spread = clampN(s.spread, 0.02, 0.6, 0.18);
+    sup.speed = clampI(s.speed, 300, 1600, 950);
+    sup.range = clampI(s.range, 90, 1400, 660);
+    sup.r = clampI(s.r, 6, 20, 12);
+  }
+  if (kind === 'charge') {
+    sup.dist = clampI(s.dist, 120, 900, 420);
+    sup.speed = clampI(s.speed, 500, 1600, 1050);
+  }
+  if (kind === 'rail') {
+    sup.speed = clampI(s.speed, 500, 2000, 1400);
+    sup.range = clampI(s.range, 200, 1600, 1150);
+    sup.r = clampI(s.r, 8, 22, 14);
+  }
+  if (kind === 'lob') {
+    sup.radius = clampI(s.radius, 70, 300, 175);
+    sup.speed = clampI(s.speed, 300, 1200, 700);
+    sup.range = clampI(s.range, 120, 1400, 720);
+    sup.r = clampI(s.r, 8, 22, 16);
+    if (s.poison && typeof s.poison === 'object') {
+      sup.poison = { dps: clampI(s.poison.dps, 10, 400, 140), dur: clampN(s.poison.dur, 1, 6, 3) };
+    }
+  }
+  if (kind === 'leap') {
+    sup.dist = clampI(s.dist, 150, 900, 430);
+    sup.radius = clampI(s.radius, 70, 300, 135);
+  }
+  return sup;
+}
+
+/** Normalise une ligne BDD (ou un input admin) en fighter jouable. null si invalide. */
+export function normalizeFighter(raw) {
+  const id = String(raw.id || '').trim().toLowerCase();
+  if (!/^[a-z0-9_]{2,16}$/.test(id)) return null;
+  const name = String(raw.name || '').trim().toUpperCase().slice(0, 14);
+  if (!name) return null;
+  const atk = normalizeAttack(safeJson(raw.attack, null));
+  const sup = normalizeSuper(safeJson(raw.super, null));
+  if (!atk || !sup) return null;
+  return {
+    id, name,
+    role: String(raw.role || 'Fighter').slice(0, 24),
+    trophies: clampI(raw.trophies, 0, 1000000, 0),
+    color: colorInt(raw.color),
+    hp: clampI(raw.hp, 800, 12000, 3600),
+    speed: clampI(raw.speed, 140, 320, 220),
+    ammo: clampI(raw.ammo, 1, 6, 3),
+    reload: clampN(raw.reload, 0.4, 4, 1.5),
+    scale: clampN(raw.scale, 0.8, 1.4, 1),
+    attack: atk, super: sup,
+    desc: String(raw.desc || raw.descr || '').slice(0, 200)
+  };
+}
+
+/** Remplace le roster actif. */
+export function setFighters(list) {
+  if (Array.isArray(list) && list.length) FIGHTERS = list;
+}
+
+/** Charge le roster depuis la BDD (fallback : defaults si table vide/invalide). */
+export async function loadFighters(db) {
+  const rows = await db.query('SELECT * FROM fighters ORDER BY sort, id');
+  const list = [];
+  for (const r of rows) {
+    const f = normalizeFighter(r);
+    if (f) list.push(f);
+    else console.warn('[fighters] ligne BDD invalide ignorée :', r && r.id);
+  }
+  FIGHTERS = list.length ? list : DEFAULT_FIGHTERS.slice();
+  return FIGHTERS;
+}
+
+/** Création / mise à jour d'un fighter (panneau admin) + rechargement. */
+export async function upsertFighter(db, input) {
+  const f = normalizeFighter(input || {});
+  if (!f) return { error: 'BAD_FIGHTER' };
+  const sort = clampI(input.sort, 0, 999, 99);
+  const existing = await db.query('SELECT id FROM fighters WHERE id = ?', [f.id]);
+  if (existing.length) {
+    await db.query(
+      `UPDATE fighters SET name=?, role=?, trophies=?, color=?, hp=?, speed=?, ammo=?,
+       reload=?, scale=?, descr=?, attack=?, super=?, sort=? WHERE id=?`,
+      [f.name, f.role, f.trophies, colorHex(f.color), f.hp, f.speed, f.ammo,
+       f.reload, f.scale, f.desc, JSON.stringify(f.attack), JSON.stringify(f.super), sort, f.id]);
+  } else {
+    await db.query(
+      `INSERT INTO fighters (id, name, role, trophies, color, hp, speed, ammo, reload, scale, descr, attack, super, sort)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [f.id, f.name, f.role, f.trophies, colorHex(f.color), f.hp, f.speed, f.ammo,
+       f.reload, f.scale, f.desc, JSON.stringify(f.attack), JSON.stringify(f.super), sort]);
+  }
+  await loadFighters(db);
+  return { fighter: f };
+}
+
+/** Suppression d'un fighter — les joueurs qui l'avaient choisi repassent au 1er du roster. */
+export async function removeFighter(db, id) {
+  const rows = await db.query('SELECT id FROM fighters WHERE id = ?', [String(id || '')]);
+  if (!rows.length) return { error: 'NOT_FOUND' };
+  await db.query('DELETE FROM fighters WHERE id = ?', [String(id)]);
+  const fallback = FIGHTERS.find(f => f.id !== id) || FIGHTERS[0];
+  await db.query('UPDATE users SET fighter = ? WHERE fighter = ?', [fallback ? fallback.id : 'ranger', String(id)]);
+  await loadFighters(db);
+  return { ok: true };
+}
 
 export const fighterById = (id) => FIGHTERS.find(f => f.id === id) || FIGHTERS[0];
 

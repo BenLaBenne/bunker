@@ -71,6 +71,49 @@ export function makeTextures(app) {
     T.gun_viper = gen(g);
   }
 
+  // ---- Armes GÉNÉRIQUES par TYPE d'attaque (fighters créés via l'admin) ----
+  // gun_single : carabine standard
+  {
+    const g = new PIXI.Graphics();
+    g.roundRect(0, -5, 34, 10, 4).fill(0x1b202a);
+    g.roundRect(0, -5, 34, 10, 4).stroke({ width: 2, color: 0x465062 });
+    T.gun_single = gen(g);
+  }
+  // gun_shotgun : double canon
+  {
+    const g = new PIXI.Graphics();
+    g.roundRect(0, -9, 30, 7, 3).fill(0x2a2320);
+    g.roundRect(0, 2, 30, 7, 3).fill(0x2a2320);
+    g.roundRect(0, -9, 30, 18, 4).stroke({ width: 2, color: 0x6b5344 });
+    g.roundRect(26, -9, 6, 18, 2).fill(0xff9d2e);
+    T.gun_shotgun = gen(g);
+  }
+  // gun_lob : lance-grenades
+  {
+    const g = new PIXI.Graphics();
+    g.roundRect(0, -7, 26, 14, 7).fill(0x1d2b1d);
+    g.roundRect(0, -7, 26, 14, 7).stroke({ width: 2, color: 0x3d6640 });
+    g.circle(26, 0, 8).fill(0x5ede6b);
+    g.circle(26, 0, 4).fill(0x1d2b1d);
+    T.gun_lob = gen(g);
+  }
+  // gun_melee : poings
+  {
+    const g = new PIXI.Graphics();
+    g.circle(6, -10, 9).fill(0x8a5a2b);
+    g.circle(6, 10, 9).fill(0x8a5a2b);
+    g.circle(6, -10, 9).stroke({ width: 2, color: 0xff9d2e });
+    g.circle(6, 10, 9).stroke({ width: 2, color: 0xff9d2e });
+    T.gun_melee = gen(g);
+  }
+  // gun_darts : dague double
+  {
+    const g = new PIXI.Graphics();
+    g.moveTo(0, -6).lineTo(22, -4).lineTo(0, -1).closePath().fill(0xc46bff);
+    g.moveTo(0, 1).lineTo(22, 4).lineTo(0, 6).closePath().fill(0xc46bff);
+    T.gun_darts = gen(g);
+  }
+
   // Balle standard : cœur chaud + halo
   {
     const g = new PIXI.Graphics();

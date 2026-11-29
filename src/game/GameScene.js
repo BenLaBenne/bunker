@@ -1,13 +1,14 @@
 // src/game/GameScene.js — Scène de match côté client : réception des snapshots,
 // prédiction locale du déplacement, interpolation des autres joueurs, extrapolation
 // des balles, joysticks BrawlStars (drag-viser / relâcher-tirer / tap auto-visé),
-// stats par fighter (portée, dispersion, grenades lobées), supers avec animation
-// de saut, spectateur après élimination.
-import { moveCircle, losClear, setCollisionMap, setCrates } from './physics.js';
+// visée intuitive (snap unifié + ligne arrêtée aux murs), spectateur avec
+// CHANGEMENT de joueur observé (boutons ◀ ▶ ou clic sur un joueur).
+import { moveCircle, losClear, setCollisionMap, setCrates, rayWall } from './physics.js';
 import { sfx } from '../audio.js';
 
 const TAU = Math.PI * 2;
 const clamp01 = v => Math.max(0.25, Math.min(1, v));
+const AIM_SNAP = 0.26;   // cône d'assistance unifié (affiché = tiré)
 
 export class GameScene {
   constructor(app, renderer, fx, hud, controls, net, settings = {}) {
@@ -32,6 +33,9 @@ export class GameScene {
 
     net.onMsg('st', (m) => this.onSnapshot(m));
     net.onMsg('end', (m) => this.onEnd(m));
+
+    // Spectateur : clic/tap sur un joueur du canvas → l'observer
+    controls.onCanvasTap = (sx, sy) => this.spectateClick(sx, sy);
   }
 
   vibrate(pattern) {
@@ -84,11 +88,12 @@ export class GameScene {
     this.hud.hideEnd();
     this.hud.spectate(null);
     this.hud.show();
+    this.hud.setControlsMode(this.controls.mode);
     const touch = this.controls.isTouch;
     this.hud.setMobile(touch);
     if (!touch) {
       this.hud.setHint(this.controls.mode === 'mouse'
-        ? 'ZQSD déplacer · souris viser · clic tirer · clic droit SUPER · E = SUPER auto'
+        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER'
         : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER');
     } else this.hud.setHint('');
     this.hud.setFighter(this.myF);
@@ -101,6 +106,7 @@ export class GameScene {
 
   stop() {
     this.active = false;
+    this.controls.spectating = false;
     clearInterval(this.inputTimer);
     this.rend.destroyMap();
     this.hud.hide();
@@ -211,10 +217,11 @@ export class GameScene {
           if (!isMe) this.fx.onKill(e.x, e.y, color);
           if (isMe) {
             this.dead = true;
+            this.controls.spectating = true;      // clic canvas = changer de joueur observé
             this.fx.onDeath(e.x, e.y, this.colorOf.get(this.youId) || 0xffffff);
             sfx.play('hurt');
             const rank = this.aliveCount() + 1;
-            this.hud.banner('ÉLIMINÉ', `Rang #${rank}`, 2200);
+            this.hud.banner('ÉLIMINÉ', `Rang #${rank} — ◀ ▶ pour changer de joueur`, 2600);
             // spectateur : suit le tueur sinon le premier vivant
             this.spectateId = e.k && e.k !== this.youId ? e.k : this.firstAliveId();
           } else if (isMyKill) {
@@ -273,11 +280,49 @@ export class GameScene {
     return row ? row[0] : null;
   }
 
+  // ---------- Spectateur : changer de joueur observé ----------
+  spectateList() {
+    const s = this.snaps[this.snaps.length - 1];
+    if (!s) return [];
+    return s.p.filter(r => !(r[6] & 2) && r[0] !== this.youId).map(r => r[0]);
+  }
+
+  /** dir = -1 (◀ précédent) ou +1 (▶ suivant) — boucle parmi les vivants. */
+  spectateCycle(dir) {
+    if (!this.dead || !this.active) return;
+    const list = this.spectateList();
+    if (!list.length) return;
+    let i = list.indexOf(this.spectateId);
+    i = i === -1 ? 0 : (i + dir + list.length) % list.length;
+    this.spectateId = list[i];
+    this.hud.spectate(this.nameOf.get(this.spectateId) || '?');
+  }
+
+  /** Clic/tap canvas (mode spectateur) : observe l'unité vivante la plus proche. */
+  spectateClick(sx, sy) {
+    if (!this.dead || !this.active) return;
+    const s = this.snaps[this.snaps.length - 1];
+    if (!s) return;
+    const w = this.rend.screenToWorld(sx, sy);
+    let best = null, bd = 120;
+    for (const row of s.p) {
+      if ((row[6] & 2) || row[0] === this.youId) continue;
+      const d = Math.hypot(row[1] - w.x, row[2] - w.y);
+      if (d < bd) { bd = d; best = row[0]; }
+    }
+    if (best) {
+      this.spectateId = best;
+      this.hud.spectate(this.nameOf.get(best) || '?');
+      this._specBannerDone = true;
+    }
+  }
+
   onEnd(m) {
     if (!this.active || this.endShown) return;
     this.endShown = true;
     clearInterval(this.inputTimer);
     this.dead = true;
+    this.controls.spectating = false;
     const win = m.you && m.you.rank === 1;
     sfx.play(win ? 'win' : 'lose');
     this.hud.spectate(null);
@@ -311,7 +356,7 @@ export class GameScene {
     let aimingSuper = false;
     if (c.mode === 'mouse') {
       aim = c.aimAng;
-      const t = this.coneAssist(aim);
+      const t = this.coneAssist(aim, AIM_SNAP);
       if (t) { aim = t.aim; this.lastAimTarget = t; }
     } else if (this._firePulse) {
       aim = this._firePulse.ang;
@@ -323,7 +368,7 @@ export class GameScene {
       aim = c.aimAng; aimingSuper = true;
     } else if (c.aiming === 'attack') {
       aim = c.aimAng;
-      const t = this.coneAssist(aim, 0.14);
+      const t = this.coneAssist(aim, AIM_SNAP);
       if (t) { aim = t.aim; this.lastAimTarget = t; }
     } else if (c.move.x || c.move.y) {
       aim = Math.atan2(c.move.y, c.move.x);   // par défaut : face à la direction
@@ -410,7 +455,7 @@ export class GameScene {
             ad = A.kind === 'lob' ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / A.range) : ad;
           } else ang = this.self.ang;
         } else {
-          const t = this.coneAssist(ang, 0.16);
+          const t = this.coneAssist(ang, AIM_SNAP);
           if (t) { ang = t.aim; this.lastAimTarget = t; }
         }
         this._firePulse = { left: 3, ang, ad: clamp01(ad ?? 0.55) };
@@ -427,7 +472,7 @@ export class GameScene {
               ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / rr) : ad;
           } else ang = this.self.ang;
         } else {
-          const t = this.coneAssist(ang, 0.16);
+          const t = this.coneAssist(ang, AIM_SNAP);
           if (t) ang = t.aim;
         }
         this._superPulse = { ang, ad: clamp01(ad ?? 0.55) };
@@ -466,6 +511,11 @@ export class GameScene {
         ? clamp01(Math.hypot(this.lastAimTarget.x - this.self.px, this.lastAimTarget.y - this.self.py)
             / this.myF.attack.range)
         : c.autoFire ? this._autoAd : 1));
+    // Visée intuitive : la ligne/traité s'arrête au PREMIER mur (comme le tir
+    // réel) — sauf les grenades lobées qui passent au-dessus.
+    if (opts.shape === 'line' || opts.shape === 'cone') {
+      opts.wallDist = rayWall(this.self.px, this.self.py, aim, opts.range * 1.07);
+    }
     this.rend.setAim(true, this.self.px, this.self.py, aim, { ...opts, superMode });
     if (this.lastAimTarget) this.rend.highlightTarget(this.lastAimTarget.x, this.lastAimTarget.y, superMode);
   }

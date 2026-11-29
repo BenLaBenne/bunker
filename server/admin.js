@@ -1,0 +1,163 @@
+// server/admin.js — Routes d'administration (is_admin = 1) : gestion des
+// utilisateurs (ban / admin / trophées), CRUD des fighters (BDD + roster live),
+// CRUD des cartes de match (BDD + pool de cartes live).
+import { Router } from 'express';
+import { db } from './db/index.js';
+import { FIGHTERS, upsertFighter, removeFighter } from './game/fighters.js';
+import { finalizeMap } from './game/map.js';
+import { runtime } from './game/state.js';
+
+const nowIso = () => new Date().toISOString();
+const idOf = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
+
+function requireAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'AUTH_REQUIRED' });
+  if (req.user.banned) return res.status(403).json({ error: 'BANNED' });
+  if (!req.user.is_admin) return res.status(403).json({ error: 'ADMIN_REQUIRED' });
+  next();
+}
+
+export function adminRoutes() {
+  const r = Router();
+  r.use(requireAdmin);
+
+  // ================= UTILISATEURS =================
+  r.get('/users', async (_req, res) => {
+    try {
+      const rows = await db.query(
+        `SELECT id, uname, is_admin, banned, trophies, wins, kills, deaths, matches, coins,
+                level, created_at, last_login FROM users ORDER BY id`);
+      res.json({ users: rows.map(u => ({ ...u, is_admin: !!u.is_admin, banned: !!u.banned })) });
+    } catch (err) { console.error('[admin/users]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/users/:id/ban', async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'BAD_ID' });
+      if (id === req.user.id) return res.status(400).json({ error: 'CANNOT_SELF' });
+      await db.query('UPDATE users SET banned = ? WHERE id = ?', [req.body?.banned ? 1 : 0, id]);
+      res.json({ ok: true });
+    } catch (err) { console.error('[admin/ban]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/users/:id/admin', async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'BAD_ID' });
+      if (id === req.user.id) return res.status(400).json({ error: 'CANNOT_SELF' });
+      await db.query('UPDATE users SET is_admin = ? WHERE id = ?', [req.body?.is_admin ? 1 : 0, id]);
+      res.json({ ok: true });
+    } catch (err) { console.error('[admin/mkadmin]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/users/:id/trophies', async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'BAD_ID' });
+      const n = Math.round(Number(req.body?.trophies));
+      const trophies = Number.isFinite(n) ? Math.max(0, Math.min(1000000, n)) : 0;
+      await db.query('UPDATE users SET trophies = ? WHERE id = ?', [trophies, id]);
+      res.json({ ok: true, trophies });
+    } catch (err) { console.error('[admin/trophies]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  // ================= FIGHTERS =================
+  // Liste brute (toutes les stats) pour le formulaire d'édition admin.
+  r.get('/fighters', async (_req, res) => {
+    try {
+      const rows = await db.query('SELECT * FROM fighters ORDER BY sort, id');
+      const fighters = rows.map(row => {
+        let attack = {}, sup = {};
+        try { attack = JSON.parse(row.attack || '{}'); } catch {}
+        try { sup = JSON.parse(row.super || '{}'); } catch {}
+        return { ...row, attack, super: sup };
+      });
+      res.json({ fighters, active: FIGHTERS.map(f => f.id) });
+    } catch (err) { console.error('[admin/fighters]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/fighters', async (req, res) => {
+    try {
+      const out = await upsertFighter(db, req.body?.fighter);
+      if (out.error) return res.status(400).json({ error: out.error });
+      res.json({ ok: true, roster: FIGHTERS.map(f => f.id) });
+    } catch (err) { console.error('[admin/fighter/save]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/fighters/:id/delete', async (req, res) => {
+    try {
+      const out = await removeFighter(db, String(req.params.id || ''));
+      if (out.error) return res.status(404).json({ error: out.error });
+      res.json({ ok: true, roster: FIGHTERS.map(f => f.id) });
+    } catch (err) { console.error('[admin/fighter/del]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  // ================= CARTES =================
+  r.get('/maps', async (_req, res) => {
+    try {
+      const rows = await db.query('SELECT id, name, published, created_at, updated_at FROM maps ORDER BY id');
+      res.json({ maps: rows.map(m => ({ ...m, published: !!m.published })) });
+    } catch (err) { console.error('[admin/maps]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.get('/maps/:id', async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'BAD_ID' });
+      const rows = await db.query('SELECT * FROM maps WHERE id = ?', [id]);
+      if (!rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
+      const m = rows[0];
+      let data = {};
+      try { data = JSON.parse(m.data || '{}'); } catch {}
+      res.json({ map: { id: m.id, name: m.name, published: !!m.published, data } });
+    } catch (err) { console.error('[admin/map/get]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/maps', async (req, res) => {
+    try {
+      const name = String(req.body?.map?.name || '').trim().slice(0, 32) || 'Carte';
+      const data = req.body?.map?.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return res.status(400).json({ error: 'BAD_MAP' });
+      }
+      // Validation canonique (bornes, bordures, caisses, spawns) avant stockage
+      const norm = finalizeMap({ ...data, name });
+      const json = JSON.stringify({ world: norm.world, walls: norm.walls, bushes: norm.bushes, crates: norm.crates });
+      const id = idOf(req.body?.map?.id);
+      if (id) {
+        const upd = await db.query('UPDATE maps SET name = ?, data = ?, updated_at = ? WHERE id = ? RETURNING id',
+          [name, json, nowIso(), id]);
+        if (!upd.length) return res.status(404).json({ error: 'NOT_FOUND' });
+      } else {
+        await db.query('INSERT INTO maps (name, data, published, created_at, updated_at) VALUES (?,?,0,?,?)',
+          [name, json, nowIso(), nowIso()]);
+      }
+      runtime.refreshMaps();
+      res.json({ ok: true, walls: norm.walls.length, crates: norm.crates.length });
+    } catch (err) { console.error('[admin/map/save]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/maps/:id/publish', async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'BAD_ID' });
+      await db.query('UPDATE maps SET published = ?, updated_at = ? WHERE id = ?',
+        [req.body?.published ? 1 : 0, nowIso(), id]);
+      runtime.refreshMaps();
+      res.json({ ok: true });
+    } catch (err) { console.error('[admin/map/pub]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  r.post('/maps/:id/delete', async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'BAD_ID' });
+      await db.query('DELETE FROM maps WHERE id = ?', [id]);
+      runtime.refreshMaps();
+      res.json({ ok: true });
+    } catch (err) { console.error('[admin/map/del]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  return r;
+}

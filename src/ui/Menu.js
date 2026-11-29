@@ -16,6 +16,7 @@ export class Menu {
       uname: $('auth-uname'), pword: $('auth-pword'), err: $('auth-err'), go: $('auth-go'),
       unameL: $('menu-uname'), menuTrophies: $('menu-trophies'), stats: $('menu-stats'),
       play: $('btn-play'), btnParams: $('btn-params'), btnTrophies: $('btn-trophies'),
+      btnAdmin: $('btn-admin'), admin: $('screen-admin'),
       trTotal: $('tr-total'), trProgress: $('tr-progress'), trRoad: $('tr-road'),
       btnTrophiesBack: $('btn-trophies-back'),
       setControls: $('set-controls'), setQuality: $('set-quality'),
@@ -37,6 +38,7 @@ export class Menu {
     this.el.play.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onPlay(); });
     this.el.btnParams.addEventListener('click', () => { sfx.init(); this.showParams(); });
     this.el.paramsBack.addEventListener('click', () => this.showMain());
+    if (this.el.btnAdmin) this.el.btnAdmin.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onAdmin(); });
     this.el.btnTrophies.addEventListener('click', () => { sfx.init(); sfx.play('click'); this.cb.onTrophies(); });
     this.el.btnTrophiesBack.addEventListener('click', () => this.showMain());
     this.el.logout.addEventListener('click', () => this.cb.onLogout());
@@ -92,20 +94,27 @@ export class Menu {
   }
 
   showAuth(err) {
-    this.el.main.hidden = true; this.el.params.hidden = true;
-    this.el.queue.hidden = true; this.el.trophies.hidden = true; this.el.auth.hidden = false;
+    this.hideAll();
+    this.el.auth.hidden = false;
     if (err) this.showErr(err);
     setTimeout(() => this.el.uname.focus(), 50);
   }
 
   showMain() {
-    this.el.auth.hidden = true; this.el.params.hidden = true;
-    this.el.queue.hidden = true; this.el.trophies.hidden = true; this.el.main.hidden = false;
+    this.hideAll();
+    this.el.main.hidden = false;
   }
 
-  showParams() { this.el.main.hidden = true; this.el.params.hidden = false; }
+  showParams() { this.hideAll(); this.el.params.hidden = false; }
 
-  showTrophies() { this.el.main.hidden = true; this.el.trophies.hidden = false; }
+  showTrophies() { this.hideAll(); this.el.trophies.hidden = false; }
+
+  /** Masque tous les écrans menu (y compris le panneau admin). */
+  hideAll() {
+    this.el.auth.hidden = true; this.el.params.hidden = true;
+    this.el.queue.hidden = true; this.el.trophies.hidden = true; this.el.main.hidden = true;
+    if (this.el.admin) this.el.admin.hidden = true;
+  }
 
   setUser(user) {
     this.el.unameL.textContent = user.uname;
@@ -113,6 +122,8 @@ export class Menu {
     const k = user.kills || 0, w = user.wins || 0, m = user.matches || 0;
     this.el.stats.textContent = `${w} victoires · ${k} éliminations · ${m} parties`;
     if (user.fighter) this.selectedFighter = user.fighter;
+    // Bouton ADMIN uniquement pour is_admin = 1
+    if (this.el.btnAdmin) this.el.btnAdmin.hidden = !user.is_admin;
   }
 
   // ---------- Route des Trophées ----------
@@ -193,8 +204,8 @@ export class Menu {
   }
 
   showQueue(cd, n) {
-    this.el.auth.hidden = true; this.el.main.hidden = true; this.el.params.hidden = true;
-    this.el.trophies.hidden = true; this.el.queue.hidden = false;
+    this.hideAll();
+    this.el.queue.hidden = false;
     this.renderQueueFighters();
     this.updateQueue(cd, n);
   }

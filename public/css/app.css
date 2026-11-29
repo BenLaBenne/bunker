@@ -361,3 +361,78 @@ select {
   background: rgba(14,17,23,0.85); border: 1px solid var(--line); border-radius: 10px;
   color: var(--muted); font-size: 13px; padding: 8px 14px;
 }
+
+/* ---------- HUD conditionnel — n'afficher que ce qu'il faut ---------- */
+/* Mode souris (PC) : AUCUN joystick ni bouton TIR/SUPER affiché */
+.hud--mouse #fire-btn, .hud--mouse #super-btn, .hud--mouse #joy-base { display: none !important; }
+
+/* Barre spectateur : changer de joueur observé */
+#spec-bar .spec-btn {
+  padding: 4px 12px; font-size: 13px; font-weight: 900;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--txt);
+  border-radius: 7px; cursor: pointer;
+}
+#spec-bar .spec-btn:active { transform: scale(0.94); }
+#spec-bar .spec-tip { font-size: 11px; opacity: 0.75; }
+@media (hover: none) { #spec-bar .spec-tip { display: none; } }
+
+/* ---------- PANNEAU ADMIN ---------- */
+.admin-btn { border-color: var(--accent-2); color: var(--accent-2); }
+.admin-wrap { gap: 12px; }
+.admin-tabs { width: 100%; }
+.admin-tabs .tab { font-size: 13px; padding: 9px; }
+.admin-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.admin-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px;
+  font-size: 13.5px; margin-bottom: 7px;
+}
+.admin-row .uname { min-width: 96px; letter-spacing: 0.03em; }
+.admin-row .grow { flex: 1; min-width: 140px; color: var(--muted); font-size: 12.5px; }
+.badge {
+  font-size: 10px; font-weight: 900; letter-spacing: 0.07em;
+  padding: 3px 8px; border-radius: 7px;
+}
+.badge.admin { background: #ffd23e; color: #14100a; }
+.badge.banned { background: var(--danger); color: #fff; }
+.badge.ok { background: #2a3140; color: var(--muted); }
+.badge.pub { background: var(--good); color: #10230f; }
+.badge.nopub { background: #2a3140; color: var(--muted); }
+
+.mini-btn {
+  padding: 6px 11px; font-size: 12.5px; font-weight: 800; letter-spacing: 0.03em;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--txt);
+  border-radius: 8px; cursor: pointer;
+}
+.mini-btn:active { transform: scale(0.95); }
+.mini-btn.primary { background: var(--accent); border-color: var(--accent); color: #14100a; }
+.mini-btn.danger { border-color: var(--danger); color: var(--danger); }
+.mini-btn.warn { border-color: var(--accent-2); color: var(--accent-2); }
+.mini-btn.active { border-color: var(--accent); color: var(--accent); }
+.mini-input {
+  width: 78px; background: #10141b; border: 1px solid var(--line);
+  border-radius: 7px; color: var(--txt); padding: 6px 8px; font-size: 13px;
+}
+.mini-input.wide { width: 200px; flex: 1; }
+
+.admin-form h2 { font-size: 18px; letter-spacing: 0.05em; margin-bottom: 4px; }
+.admin-form h3 { font-size: 13px; color: var(--accent-2); letter-spacing: 0.1em; margin: 10px 0 6px; }
+.fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.frow { display: flex; flex-direction: column; gap: 3px; }
+.frow span { font-size: 10.5px; color: var(--muted); font-weight: 700; letter-spacing: 0.05em; }
+.frow input, .frow select, .frow textarea {
+  width: 100%; background: #10141b; border: 1px solid var(--line); border-radius: 7px;
+  color: var(--txt); padding: 8px 9px; font-size: 13.5px; outline: none;
+}
+.frow textarea { resize: vertical; }
+.frow.wide { margin-top: 8px; }
+input[type="color"] { padding: 2px; height: 34px; cursor: pointer; }
+.admin-form .admin-actions { margin-top: 14px; }
+
+#mapedit-canvas {
+  width: min(92vw, 620px); height: auto; aspect-ratio: 1;
+  background: #22252c; border: 1px solid var(--line); border-radius: 12px;
+  touch-action: none; cursor: crosshair; display: block; margin: 8px auto;
+}
+.tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }

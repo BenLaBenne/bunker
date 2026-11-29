@@ -4,8 +4,11 @@ import express from 'express';
 import { env } from './env.js';
 import { createDb, db } from './db/index.js';
 import { runMigrations } from './db/schema.js';
+import { seed } from './db/seed.js';
 import { attachUser } from './auth.js';
 import { apiRoutes } from './routes.js';
+import { adminRoutes } from './admin.js';
+import { loadFighters } from './game/fighters.js';
 import { startGameServer } from './game/GameServer.js';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -13,12 +16,15 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 async function main() {
   await createDb();
   await runMigrations(db);
+  await seed(db);            // fighters + carte par défaut + admin env (idempotent)
+  await loadFighters(db);    // roster actif depuis la BDD
 
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '256kb' }));
   app.use(attachUser);
 
+  app.use('/api/admin', adminRoutes());
   app.use('/api', apiRoutes());
 
   // Fichiers statiques du client (PWA) : public/ à la racine + modules /src

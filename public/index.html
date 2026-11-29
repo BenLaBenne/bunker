@@ -39,6 +39,7 @@
     <div class="topbar">
       <div class="player-card"><b id="menu-uname">—</b><span id="menu-trophies">0 trophées</span></div>
       <div class="topbar-actions">
+        <button id="btn-admin" class="btn btn-ghost admin-btn" hidden>⚙ ADMIN</button>
         <button id="btn-trophies" class="btn btn-ghost">🏆 TROPHÉES</button>
         <button id="btn-params" class="btn btn-ghost">PARAMS</button>
       </div>
@@ -70,7 +71,7 @@
         <h2>Paramètres</h2>
         <label class="row">Contrôles
           <select id="set-controls">
-            <option value="auto">Auto (joysticks BrawlStars)</option>
+            <option value="auto">Auto (PC : souris · mobile : joysticks)</option>
             <option value="joystick">Joysticks BrawlStars (PC + mobile)</option>
             <option value="pc">Souris + clavier (PC)</option>
           </select>
@@ -102,6 +103,24 @@
       <div id="queue-fighters" class="fighter-row"></div>
       <div class="footnote">Glisse sur TIR pour viser, relâche pour tirer · tap = tir auto-visé</div>
       <button id="btn-cancel-queue" class="btn btn-ghost">Annuler</button>
+    </div>
+  </section>
+
+  <!-- PANNEAU ADMIN (is_admin = 1) -->
+  <section id="screen-admin" class="screen" hidden>
+    <div class="topbar">
+      <div class="player-card"><b>PANNEAU ADMIN</b><span id="admin-who">—</span></div>
+      <button id="btn-admin-back" class="btn btn-ghost">RETOUR</button>
+    </div>
+    <div class="center-col wide admin-wrap">
+      <div class="tabs admin-tabs">
+        <button id="atab-users" class="tab active">UTILISATEURS</button>
+        <button id="atab-fighters" class="tab">FIGHTERS</button>
+        <button id="atab-maps" class="tab">CARTES</button>
+      </div>
+      <div id="admin-users"></div>
+      <div id="admin-fighters" hidden></div>
+      <div id="admin-maps" hidden></div>
     </div>
   </section>
 

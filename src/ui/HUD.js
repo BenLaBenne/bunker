@@ -25,6 +25,9 @@ export class HUD {
       <div id="joy-base"><div id="joy-knob"></div></div>
       <div id="banner"><b id="banner-txt"></b><span id="banner-sub"></span></div>
       <div id="spec-bar" hidden>Spectateur : <b id="spec-name">—</b>
+        <button id="spec-prev" class="spec-btn" title="Joueur précédent">◀</button>
+        <button id="spec-next" class="spec-btn" title="Joueur suivant">▶</button>
+        <span class="spec-tip">(ou clique sur un joueur)</span>
         <button id="btn-quit-match">Quitter</button></div>
       <div id="end-screen" hidden>
         <div id="end-card">
@@ -48,6 +51,7 @@ export class HUD {
       fighterName: $('fighter-name'), fighterDot: $('fighter-dot'),
       banner: $('banner'), bannerTxt: $('banner-txt'), bannerSub: $('banner-sub'),
       killfeed: $('killfeed'), specBar: $('spec-bar'), specName: $('spec-name'),
+      specPrev: $('spec-prev'), specNext: $('spec-next'),
       endScreen: $('end-screen'), endTitle: $('end-title'), endRank: $('end-rank'),
       endGains: $('end-gains'), endUnlock: $('end-unlock'), endList: $('end-list'),
       quitBtn: $('btn-quit-match'), contBtn: $('btn-continue'),
@@ -63,6 +67,8 @@ export class HUD {
     // Boutons tactiles/souris : la logique joystick est gérée par Controls.attachButton
     this.el.quitBtn.addEventListener('click', () => cb.onQuit());
     this.el.contBtn.addEventListener('click', () => cb.onContinue());
+    if (this.el.specPrev) this.el.specPrev.addEventListener('click', () => cb.onSpecPrev && cb.onSpecPrev());
+    if (this.el.specNext) this.el.specNext.addEventListener('click', () => cb.onSpecNext && cb.onSpecNext());
   }
 
   /** Connecte les boutons TIR / SUPER au système de joysticks. */
@@ -74,6 +80,11 @@ export class HUD {
   show() { this.root.hidden = false; }
   hide() { this.root.hidden = true; }
   setMobile(m) { this.root.classList.toggle('hud--mobile', !!m); }
+
+  /** N'affiche que ce qu'il faut : en mode souris (PC) aucun joystick/bouton TIR. */
+  setControlsMode(mode) {
+    this.root.classList.toggle('hud--mouse', mode === 'mouse');
+  }
 
   setHint(txt) { this.el.pcHint.textContent = txt || ''; this.el.pcHint.hidden = !txt; }
 
