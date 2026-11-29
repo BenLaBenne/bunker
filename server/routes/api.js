@@ -2,11 +2,7 @@
 import { Router } from 'express';
 import { db } from '../db/index.js';
 import { hashPassword, verifyPassword, createSession, destroySession, setSessionCookie, clearSessionCookie, requireAuth, publicUser } from '../auth.js';
-<<<<<<< HEAD
 import { validateUname, validatePassword, validateSettings, validateMapDataV2 } from '../validate.js';
-=======
-import { validateUname, validatePassword, validateSettings } from '../validate.js';
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 import { limit } from '../ratelimit.js';
 import { now, safeJsonParse } from '../util.js';
 
@@ -225,7 +221,6 @@ export function apiRoutes(notifier) {
 
   // ---------- Aperçus publics ----------
   r.get('/map-preview/:id', async (req, res) => {
-<<<<<<< HEAD
     const rows = await db.query('SELECT data FROM maps WHERE id = ? AND (published = 1 OR owner_id = ?)', [req.params.id, req.user?.id ?? -1]);
     if (!rows.length) return res.status(404).json({ error: 'MAP_NOT_FOUND' });
     const data = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
@@ -300,14 +295,6 @@ export function apiRoutes(notifier) {
   });
 
 
-=======
-    const rows = await db.query('SELECT data FROM maps WHERE id = ? AND published = 1', [req.params.id]);
-    if (!rows.length) return res.status(404).json({ error: 'MAP_NOT_FOUND' });
-    const data = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
-    res.json({ data: { w: data.w, h: data.h, floors: data.floors, tasks: data.tasks } });
-  });
-
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   // Données de skins publiées (pixels) — utilisées par le rendu de jeu
   r.get('/skins', async (req, res) => {
     const ids = String(req.query.ids || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 30);

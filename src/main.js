@@ -26,11 +26,7 @@ async function showLobby(tab) {
   if (gameScene) { gameScene = null; }
   if (adminPanel) { adminPanel = null; }
   screens = screens || new Screens(appRoot, {
-<<<<<<< HEAD
     onPlay: (opts) => startGame(opts),
-=======
-    onPlay: () => startGame(),
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     onAdmin: () => showAdmin(),
     onLogout: () => { state.user = null; screens.showAuth(); }
   });
@@ -41,11 +37,7 @@ async function showLobby(tab) {
 
 function showAdmin() {
   clearRoot();
-<<<<<<< HEAD
   adminPanel = new AdminPanel(appRoot, { onExit: () => showLobby('play'), onPlay: (opts) => startGame(opts) });
-=======
-  adminPanel = new AdminPanel(appRoot, { onExit: () => showLobby('play') });
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   adminPanel.show('players');
 }
 
@@ -61,17 +53,11 @@ async function startGame(opts = {}) {
   // une seule scène de jeu à la fois : on détruit l'ancienne (contexte WebGL libéré)
   if (gameScene) { gameScene.destroy(); gameScene = null; }
   clearRoot();
-<<<<<<< HEAD
   const mapId = opts.mapId || state.currentMapId;
   gameScene = new GameScene(appRoot, net, {
     mapId,
     roomCode: opts.roomCode || null,
     testMap: opts.test ? { id: mapId } : null,
-=======
-  gameScene = new GameScene(appRoot, net, {
-    mapId: state.currentMapId,
-    roomCode: opts.roomCode || null,
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     onExit: () => { gameScene = null; showLobby('play'); }
   });
   await loadInventory();
@@ -115,11 +101,7 @@ async function main() {
   try {
     const logged = await loadSession();
     screens = new Screens(appRoot, {
-<<<<<<< HEAD
       onPlay: (opts) => startGame(opts),
-=======
-      onPlay: () => startGame(),
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
       onAdmin: () => showAdmin(),
       onLogout: () => { state.user = null; screens.showAuth(); }
     });

@@ -9,15 +9,10 @@ const FR = {
   // Lobby
   play: 'Jouer', shop: 'Boutique', fighters: 'Fighters', friends: 'Amis', clans: 'Clans', pass: 'Pass',
   quests: 'Quêtes', news: 'Nouveautés', gifts: 'Cadeaux', leaderboard: 'Classement', settings: 'Paramètres',
-<<<<<<< HEAD
   maps_editor: 'Maps',
   admin: 'Admin', logout: 'Déconnexion', notifications: 'Notifications',
   play_solo: 'Survival', play_desc: 'Éliminez tous les autres joueurs/bots OU réparez le bunker à 100 % avant la fin du chrono. Tous les survivants gagnent si le bunker est réparé !',
   last_alive_hint: 'Plus que vous !',
-=======
-  admin: 'Admin', logout: 'Déconnexion', notifications: 'Notifications',
-  play_solo: 'Survival', play_desc: 'Chacun pour soi. Réparez le bunker ou soyez le dernier survivant.',
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   map_select: 'Map', select: 'Sélectionner', selected: 'Sélectionné', launch: 'Lancer', searching: 'Recherche de partie…',
   cancel: 'Annuler', waiting_players: 'En attente de joueurs…', invited_by: 'invité par',
   // Boutique
@@ -53,20 +48,12 @@ const FR = {
   bind_up: 'Haut', bind_down: 'Bas', bind_left: 'Gauche', bind_right: 'Droite', bind_attack: 'Attaque',
   bind_interact: 'Interagir', bind_special: 'Compétence', bind_map: 'Carte', bind_emote: 'Emote',
   // Jeu
-<<<<<<< HEAD
   stations_label: 'Stations', in_progress: 'En cours', done: 'Réparé',
   interact_repair: 'Réparation', alive: 'Vivants', use: 'Utiliser',
   you_died: 'Vous êtes éliminé', spectate: 'Partie en cours…', match_over: 'Fin de partie',
   victory_killer: 'ÉLIMINATION TOTALE', victory_bunker: 'BUNKER RÉPARÉ', collapse_none: 'BUNKER EFFONDRÉ',
   repair_all_win: 'Le bunker est réparé : tous les survivants gagnent !',
   collapse_desc: 'Le chrono est écoulé sans réparation complète… Personne n’a gagné.',
-=======
-  repair_left: 'Réparation', radiation_in: 'Intoxication dans', radiation_active: 'INTOXICATION NUCLÉAIRE',
-  evac_open: 'ÉVACUATION OUVERTE', join_evac: 'Rejoignez la zone d’évacuation !', extracting: 'Extraction…',
-  extracted: 'Extrait !', alive: 'Vivants', interact_repair: 'Réparer', interact_stairs: 'Escalier', use: 'Utiliser',
-  you_died: 'Vous êtes éliminé', spectate: 'Partie en cours…', match_over: 'Fin de partie',
-  victory_survival: 'VICTOIRE SURVIVAL', victory_bunker: 'VICTOIRE BUNKER', draw_no_survivor: 'Personne n’a survécu…',
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   you_win: 'Vous avez gagné !', you_lose: 'Défaite…', draw: 'Égalité',
   rew_xp: 'XP', rew_coins: 'Écrous', rew_trophies: 'Trophées', back_lobby: 'Retour au lobby',
   killed_by: 'éliminé par', killed: 'a éliminé', repaired: 'a réparé', reconnected: 'est de retour', disconnected: 's’est déconnecté',
@@ -82,7 +69,6 @@ const FR = {
   upload_file: 'Importer un fichier', play_sound: 'Écouter', floor: 'Étage', floors: 'Étages', grid_size: 'Taille',
   tasks_label: 'Tâches', stairs_label: 'Escaliers', spawn_label: 'Spawns', evac_label: 'Évacuation', hazard_label: 'Danger',
   no_logs: 'Aucune action enregistrée.', confirm: 'Confirmer', old_value: 'Ancien', new_value: 'Nouveau',
-<<<<<<< HEAD
   // Éditeur de maps
   my_maps: 'Mes maps', new_map: 'Nouvelle map', play_bots: 'Jouer (bots)', export_json: 'Exporter JSON',
   import_json: 'Importer JSON', tool_lines: 'Mur (ligne)', tool_blocks: 'Mur (bloc)', tool_floor: 'Sol',
@@ -92,8 +78,6 @@ const FR = {
   ed_weight: 'Poids stations', ed_saved: '💾 Map sauvegardée', ed_published: '📤 Map publiée',
   ed_test_hint: '▶ Test : partie contre les bots (résultats non comptés)',
   ed_map_name: 'Nom de la map', confirm_delete: 'Supprimer cette map ?',
-=======
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   // Divers
   close: 'Fermer', ok: 'OK', loading: 'Chargement…', server_error: 'Erreur serveur, réessayez.', rate_limited: 'Trop de requêtes, patientez.',
   coins: 'Écrous', cores: 'Cœurs', emote: 'Emote', update_ready: 'Nouvelle version disponible — rechargez la page.',
@@ -107,15 +91,10 @@ const EN = {
   auth_suspended: 'Account suspended', auth_banned: 'Account banned', auth_first_admin: 'First account → admin',
   play: 'Play', shop: 'Shop', fighters: 'Fighters', friends: 'Friends', clans: 'Clans', pass: 'Pass',
   quests: 'Quests', news: 'News', gifts: 'Gifts', leaderboard: 'Leaderboard', settings: 'Settings',
-<<<<<<< HEAD
   maps_editor: 'Maps',
   admin: 'Admin', logout: 'Log out', notifications: 'Notifications',
   play_solo: 'Survival', play_desc: 'Eliminate every other player/bot OR repair the bunker to 100% before the timer ends. If repaired, ALL survivors win together!',
   last_alive_hint: 'You are the last one!',
-=======
-  admin: 'Admin', logout: 'Log out', notifications: 'Notifications',
-  play_solo: 'Survival', play_desc: 'Free-for-all. Repair the bunker or be the last survivor.',
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   map_select: 'Map', select: 'Select', selected: 'Selected', launch: 'Launch', searching: 'Searching for a match…',
   cancel: 'Cancel', waiting_players: 'Waiting for players…', invited_by: 'invited by',
   buy: 'Buy', owned: 'Owned', not_enough: 'Not enough funds', category_all: 'All', cat_skins: 'Skins',
@@ -141,7 +120,6 @@ const EN = {
   set_display: 'Display', set_zoom: 'Camera zoom', set_lang: 'Language', reset_binds: 'Reset',
   bind_up: 'Up', bind_down: 'Down', bind_left: 'Left', bind_right: 'Right', bind_attack: 'Attack',
   bind_interact: 'Interact', bind_special: 'Special', bind_map: 'Map', bind_emote: 'Emote',
-<<<<<<< HEAD
   // Jeu
   stations_label: 'Stations', in_progress: 'In progress', done: 'Repaired',
   interact_repair: 'Repairing', alive: 'Alive', use: 'Use',
@@ -149,13 +127,6 @@ const EN = {
   victory_killer: 'TOTAL ELIMINATION', victory_bunker: 'BUNKER REPAIRED', collapse_none: 'BUNKER COLLAPSED',
   repair_all_win: 'The bunker is repaired: all survivors win!',
   collapse_desc: 'The timer ran out before the repair was complete… Nobody wins.',
-=======
-  repair_left: 'Repair', radiation_in: 'Radiation in', radiation_active: 'NUCLEAR POISONING',
-  evac_open: 'EVACUATION OPEN', join_evac: 'Reach the evacuation zone!', extracting: 'Extracting…',
-  extracted: 'Extracted!', alive: 'Alive', interact_repair: 'Repair', interact_stairs: 'Stairs', use: 'Use',
-  you_died: 'You were eliminated', spectate: 'Match in progress…', match_over: 'Match over',
-  victory_survival: 'SURVIVAL VICTORY', victory_bunker: 'BUNKER VICTORY', draw_no_survivor: 'Nobody survived…',
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   you_win: 'You won!', you_lose: 'Defeat…', draw: 'Draw',
   rew_xp: 'XP', rew_coins: 'Nuts', rew_trophies: 'Trophies', back_lobby: 'Back to lobby',
   killed_by: 'eliminated by', killed: 'eliminated', repaired: 'repaired', reconnected: 'is back', disconnected: 'disconnected',
@@ -170,7 +141,6 @@ const EN = {
   upload_file: 'Upload a file', play_sound: 'Listen', floor: 'Floor', floors: 'Floors', grid_size: 'Size',
   tasks_label: 'Tasks', stairs_label: 'Stairs', spawn_label: 'Spawns', evac_label: 'Evac', hazard_label: 'Hazard',
   no_logs: 'No logged actions yet.', confirm: 'Confirm', old_value: 'Old', new_value: 'New',
-<<<<<<< HEAD
   // Éditeur de maps
   my_maps: 'My maps', new_map: 'New map', play_bots: 'Play (bots)', export_json: 'Export JSON',
   import_json: 'Import JSON', tool_lines: 'Wall (line)', tool_blocks: 'Wall (block)', tool_floor: 'Floor',
@@ -180,8 +150,6 @@ const EN = {
   ed_weight: 'Station weights', ed_saved: '💾 Map saved', ed_published: '📤 Map published',
   ed_test_hint: '▶ Test: match against bots (results not counted)',
   ed_map_name: 'Map name', confirm_delete: 'Delete this map?',
-=======
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   close: 'Close', ok: 'OK', loading: 'Loading…', server_error: 'Server error, try again.', rate_limited: 'Too many requests, wait a bit.',
   coins: 'Nuts', cores: 'Cores', emote: 'Emote', update_ready: 'New version available — reload the page.',
   player_profile: 'Profile', send_invite: 'Invite', sent: 'Sent ✓', none: 'None'

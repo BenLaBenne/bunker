@@ -30,7 +30,6 @@ export async function migrateJsonColumns(db) {
   }
 }
 
-<<<<<<< HEAD
 /** Migrations légères idempotentes (colonnes ajoutées après coup). */
 export async function migrateColumns(db) {
   if (db.dialect === 'postgres') {
@@ -43,8 +42,6 @@ export async function migrateColumns(db) {
   }
 }
 
-=======
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 export function schemaStatements(dialect) {
   const S = [];
   const T = (name, sqliteCols, pgCols) => S.push(table(dialect, name, sqliteCols, pgCols));
@@ -105,15 +102,9 @@ export function schemaStatements(dialect) {
 
   T('maps',
     `id TEXT PRIMARY KEY, name TEXT, name_en TEXT, description TEXT, description_en TEXT,
-<<<<<<< HEAD
      data TEXT, published INTEGER DEFAULT 0, owner_id INTEGER, created_at TEXT, updated_at TEXT`,
     `id VARCHAR(32) PRIMARY KEY, name TEXT, name_en TEXT, description TEXT, description_en TEXT,
      data TEXT, published SMALLINT DEFAULT 0, owner_id INTEGER, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ`);
-=======
-     data TEXT, published INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT`,
-    `id VARCHAR(32) PRIMARY KEY, name TEXT, name_en TEXT, description TEXT, description_en TEXT,
-     data TEXT, published SMALLINT DEFAULT 0, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ`);
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 
   T('map_tiles',
     `id INTEGER PRIMARY KEY AUTOINCREMENT, map_id TEXT NOT NULL, floor INTEGER, x INTEGER, y INTEGER, type TEXT`,

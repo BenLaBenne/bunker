@@ -393,7 +393,6 @@ input[type=range] { accent-color: var(--green); }
   .content { padding: 8px; }
   .panel { padding: 10px; margin-bottom: 8px; }
 }
-<<<<<<< HEAD
 
 /* ================= Format 2 : éditeur de maps + crosshair ================= */
 .editor-wrap { flex: 1; min-height: 0; display: flex; gap: 14px; }
@@ -420,5 +419,3 @@ input[type=range] { accent-color: var(--green); }
   .crosshair { display: none; }
   #game-scene #pixi-holder { cursor: auto; }
 }
-=======
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40

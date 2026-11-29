@@ -7,11 +7,7 @@ import { safeJsonParse, now } from '../util.js';
 
 const FIGHTERS = [
   { id: 'rust', name: 'Rust', name_en: 'Rust', description: 'Éclaireur aguerri des couloirs. Rapide et discret, sa ruée lui permet de fondre sur un objectif ou de s’échapper.', description_en: 'Corridor-scout veteran. Fast and stealthy, his dash closes in on objectives or escapes trouble.', rarity: 'commun', price: 0, currency: 'coins', hp: 90, speed: 4.2, damage: 12, attack_type: 'ranged', attack_range: 4.2, attack_cooldown: 0.55, special: 'dash', special_cd: 7, repair_mult: 1, sort: 1 },
-<<<<<<< HEAD
   { id: 'brick', name: 'Brick', name_en: 'Brick', description: 'Ancien maçon du bunker, lent mais increvable. Son lance-boulons lourds frappe très fort de près comme de loin.', description_en: 'Former bunker mason, slow but unbreakable. His heavy bolt-launcher hits very hard at any range.', rarity: 'commun', price: 0, currency: 'coins', hp: 130, speed: 3.2, damage: 24, attack_type: 'ranged', attack_range: 3.6, attack_cooldown: 0.9, special: 'shield', special_cd: 12, repair_mult: 1, sort: 2 },
-=======
-  { id: 'brick', name: 'Brick', name_en: 'Brick', description: 'Ancien maçon du bunker, léger comme un chariot à béton. Frappe au corps à corps et encaisse tout.', description_en: 'Former bunker mason, light as a concrete cart. Melee brawler who soaks everything.', rarity: 'commun', price: 0, currency: 'coins', hp: 130, speed: 3.2, damage: 22, attack_type: 'melee', attack_range: 1.3, attack_cooldown: 0.8, special: 'shield', special_cd: 12, repair_mult: 1, sort: 2 },
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   { id: 'volt', name: 'Volt', name_en: 'Volt', description: 'Technicienne des circuits haute tension. Son tir surchargé transperce la première cible touchée.', description_en: 'High-voltage technician. Her overcharged shot pierces the first target hit.', rarity: 'rare', price: 800, currency: 'coins', hp: 100, speed: 3.7, damage: 14, attack_type: 'ranged', attack_range: 5.2, attack_cooldown: 0.7, special: 'overcharge', special_cd: 9, repair_mult: 1, sort: 3 },
   { id: 'mole', name: 'Mole', name_en: 'Mole', description: 'Ingénieur de maintenance. Répare 40% plus vite et soigne ses plaques avec sa trousse.', description_en: 'Maintenance engineer. Repairs 40% faster and patches up with his medkit.', rarity: 'rare', price: 800, currency: 'coins', hp: 110, speed: 3.5, damage: 16, attack_type: 'ranged', attack_range: 3.8, attack_cooldown: 0.6, special: 'medkit', special_cd: 12, repair_mult: 1.4, sort: 4 },
   { id: 'wraith', name: 'Wraith', name_en: 'Wraith', description: 'Ombre des niveaux inférieurs. Se fond dans le brouillard pendant 3 secondes.', description_en: 'Shadow of the lower levels. Blends into the fog for 3 seconds.', rarity: 'epique', price: 30, currency: 'cores', hp: 95, speed: 3.9, damage: 18, attack_type: 'ranged', attack_range: 4.0, attack_cooldown: 0.75, special: 'cloak', special_cd: 14, repair_mult: 1, sort: 5 }
@@ -94,14 +90,10 @@ export async function seed() {
     );
   }
   // Map par défaut
-<<<<<<< HEAD
   const existingMap = await db.query('SELECT id, data FROM maps WHERE id = ?', [defaultMap.id]);
   const existingFormat = (() => {
     try { return safeJsonParse(existingMap[0]?.data, {}).format || 1; } catch { return 1; }
   })();
-=======
-  const existingMap = await db.query('SELECT id FROM maps WHERE id = ?', [defaultMap.id]);
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   if (existingMap.length === 0) {
     await db.query(
       `INSERT INTO maps (id, name, name_en, description, description_en, data, published, created_at, updated_at)
@@ -110,7 +102,6 @@ export async function seed() {
     );
     await syncMapRows(defaultMap.id, defaultMap);
     console.log('[seed] Map par défaut « Bunker A-7 » créée');
-<<<<<<< HEAD
   } else if (existingFormat !== 2) {
     // Mise à niveau vers le format 2 (un étage, murs-lignes) : remplace les données
     await db.query(
@@ -124,9 +115,6 @@ export async function seed() {
   await db.query(
     `UPDATE fighters SET attack_type = 'ranged', attack_range = 3.6, attack_cooldown = 0.9, damage = 24 WHERE attack_type = 'melee'`
   );
-=======
-  }
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   // Boutique
   for (const it of SHOP_ITEMS) {
     await db.query(
@@ -187,7 +175,6 @@ export async function seed() {
 export async function syncMapRows(mapId, map) {
   await db.query('DELETE FROM map_tiles WHERE map_id = ?', [mapId]);
   await db.query('DELETE FROM map_tasks WHERE map_id = ?', [mapId]);
-<<<<<<< HEAD
   if (map.format === 2) {
     // Format 2 : sols depuis floorGrid, stations depuis stations
     const TILEMAP = { m: 'metal', c: 'concrete', g: 'grate', x: 'hazard' };
@@ -213,8 +200,6 @@ export async function syncMapRows(mapId, map) {
     return;
   }
   // Format legacy (tuiles)
-=======
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   const TILEMAP = { '#': 'wall', '.': 'floor', 'p': 'plate', 'g': 'grate', 'h': 'hazard', 'd': 'door', 'e': 'evac' };
   const rows = [];
   map.floors.forEach((fl, fi) => {

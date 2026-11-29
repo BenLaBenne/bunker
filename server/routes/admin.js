@@ -5,10 +5,7 @@ import { db } from '../db/index.js';
 import { requireAdmin } from '../auth.js';
 import { now, cleanStr, safeJsonParse, decodeDataUrl, imageDims } from '../util.js';
 import { syncMapRows } from '../db/seed.js';
-<<<<<<< HEAD
 import { validateMapDataV2 } from '../validate.js';
-=======
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 
 export function adminRoutes(notifier, gameServer, gameConfig) {
   const r = Router();
@@ -247,7 +244,6 @@ export function adminRoutes(notifier, gameServer, gameConfig) {
     const description = req.body?.description !== undefined ? cleanStr(req.body.description, 200) : m.description;
     const description_en = req.body?.description_en !== undefined ? cleanStr(req.body.description_en, 200) : m.description_en;
     const data = req.body?.data !== undefined ? JSON.stringify(req.body.data) : m.data;
-<<<<<<< HEAD
     // Validation si les données changent (format 2 : un étage / murs-lignes ; sinon legacy)
     if (req.body?.data !== undefined) {
       const d = req.body.data;
@@ -262,17 +258,6 @@ export function adminRoutes(notifier, gameServer, gameConfig) {
         const totalWeight = d.tasks.reduce((s, t) => s + (Number(t.weight) || 0), 0);
         if (totalWeight !== 100) return res.status(400).json({ error: 'BAD_WEIGHTS', totalWeight });
       }
-=======
-    // Validation basique de la structure si les données changent
-    if (req.body?.data !== undefined) {
-      const d = req.body.data;
-      if (!Array.isArray(d.floors) || !Array.isArray(d.tasks) || !Array.isArray(d.spawns)) {
-        return res.status(400).json({ error: 'BAD_MAP_DATA' });
-      }
-      if (!d.spawns.length) return res.status(400).json({ error: 'NO_SPAWN' });
-      const totalWeight = d.tasks.reduce((s, t) => s + (Number(t.weight) || 0), 0);
-      if (totalWeight !== 100) return res.status(400).json({ error: 'BAD_WEIGHTS', totalWeight });
->>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     }
     const published = req.body?.published !== undefined ? (req.body.published ? 1 : 0) : m.published;
     await db.query(
