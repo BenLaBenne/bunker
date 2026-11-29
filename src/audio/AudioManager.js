@@ -103,7 +103,7 @@ class AudioManager {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(p.vol ?? 0.4, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, (options.vol ?? 1) * (p.vol ?? 0.4)), now + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     gain.connect(out);
 

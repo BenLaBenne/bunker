@@ -57,6 +57,7 @@ export function updateBots(match, dt) {
       for (const q of match.players.values()) {
         if (q === bot || !q.alive) continue;
         if (match.clock < q.cloakUntil) continue;
+        if (match.clock < q.spawnProtectUntil) continue; // pas de spawn-camping
         const dx = q.x - bot.x, dy = q.y - bot.y;
         const d2 = dx * dx + dy * dy;
         if (d2 < bestD && d2 < diff.aggro * diff.aggro && pointVisible(match.map, bot.x, bot.y, q.x, q.y, diff.aggro)) {
@@ -80,8 +81,22 @@ export function updateBots(match, dt) {
       } else b.targetId = null;
     }
 
+    // riposte : touché sans cible → traque l'agresseur quelques secondes
+    if (!enemy && bot.lastHitBy && match.clock - (bot.lastHitAt ?? -99) < 0.25) {
+      b.revengeUntil = match.clock + 4;
+    }
+    if (!enemy && b.revengeUntil && match.clock < b.revengeUntil) {
+      const t = match.players.get(bot.lastHitBy);
+      if (t && t.alive && match.clock >= t.cloakUntil) {
+        const dd = Math.hypot(t.x - bot.x, t.y - bot.y);
+        if (dd < diff.aggro * 2) { enemy = t; bestD = dd; b.revenge = true; }
+        else b.revengeUntil = 0;
+      } else b.revengeUntil = 0;
+    }
+    if (!enemy) b.revenge = false;
+
     // 2) combat (les deux profils ripostent, le hunter chasse)
-    if (enemy && (bot.role === 'hunter' || bestD < diff.aggro * 0.75 || bot.hp < bot.maxHp * 0.5)) {
+    if (enemy && (bot.role === 'hunter' || bestD < diff.aggro * 0.75 || b.revenge || bot.hp < bot.maxHp * 0.5)) {
       if (b.targetId !== enemy.id) {
         b.targetId = enemy.id;
         b.reactAt = match.clock + diff.reaction;
@@ -118,7 +133,18 @@ export function updateBots(match, dt) {
         if (bot.specialCd <= 0 && d < bot.stats.attack_range && Math.random() < 0.02) {
           match.useSpecial(bot);
         }
-        followPath(match, bot, dt);
+        // strafe en duel à portée : oscillation latérale — dur à toucher, vivant
+        if (!b.path && d <= bot.stats.attack_range * 1.15) {
+          if (match.clock >= (b.strafeAt || 0)) {
+            b.strafeDir = Math.random() < 0.5 ? -1 : 1;
+            b.strafeAt = match.clock + 0.8 + Math.random() * 0.9;
+          }
+          const nx = ((enemy.y - bot.y) / (d || 1)) * (b.strafeDir || 1);
+          const ny = (-(enemy.x - bot.x) / (d || 1)) * (b.strafeDir || 1);
+          match.moveEntity(bot, nx, ny, match.speedOf(bot) * 0.7, dt);
+        } else {
+          followPath(match, bot, dt);
+        }
         continue;
       }
     } else {

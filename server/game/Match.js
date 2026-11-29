@@ -13,6 +13,16 @@ let MATCH_SEQ = 1;
 
 const DIR_FROM_VEC = (vx, vy) => (Math.abs(vx) > Math.abs(vy) ? (vx > 0 ? 2 : 1) : (vy > 0 ? 0 : 3));
 
+// Personnalité des armes (par fighter) : dispersion du canon (rad) et perte de
+// dégâts avec la distance (0 = aucune, 0.3 = -30% à portée max).
+const WEAPONS = {
+  rust:   { spread: 0.060, falloff: 0.30 },
+  brick:  { spread: 0.028, falloff: 0.10 },
+  volt:   { spread: 0.020, falloff: 0.15 },
+  mole:   { spread: 0.050, falloff: 0.20 },
+  wraith: { spread: 0.045, falloff: 0.20 }
+};
+
 export class Match {
   /**
    * @param opts { id, map(GameMap), cfg(game config), humans:[{userId,uname,fighter,skin}], fighters:[stats],
@@ -86,6 +96,7 @@ export class Match {
       attackCd: 0, specialCd: 0,
       shieldHp: 0, shieldUntil: 0,
       cloakUntil: 0, dashUntil: 0, stimUntil: 0,
+      spawnProtectUntil: 2.5,   // invulnérabilité au spawn (annulée au premier tir)
       connected: kind === 'human', disconnectAt: 0, botControlled: kind === 'bot',
       repairTarget: null,
       scanPhase: entIdx % 2,
@@ -156,7 +167,11 @@ export class Match {
   }
 
   pushEvent(e) {
-    if (this.events.length < 200) this.events.push(e);
+    if (this.events.length < 200) {
+      // attaque / impact / mur = événements locaux (filtrés par spectateur)
+      if (e.type === 'attack' || e.type === 'hit' || e.type === 'wallhit') e.vis = 'local';
+      this.events.push(e);
+    }
   }
 
   /* ---------------- entrées client ---------------- */
@@ -312,6 +327,7 @@ export class Match {
     if (p.attackCd > 0) return;
     const st = p.stats;
     p.attackCd = st.attack_cooldown;
+    p.spawnProtectUntil = 0; // tirer casse la protection de spawn
     const ax = aimX || (p.input.mx || 0), ay = aimY || (p.input.my || 0.0001);
     const len = Math.hypot(ax, ay) || 1;
     const dx = ax / len, dy = ay / len;
@@ -321,6 +337,7 @@ export class Match {
       for (const q of this.players.values()) {
         if (q === p || !q.alive) continue;
         if (this.clock < q.cloakUntil) continue;
+        if (this.clock < q.spawnProtectUntil) continue;
         const d = Math.hypot(q.x - p.x, q.y - p.y);
         if (d > st.attack_range + 0.35) continue;
         const dot = ((q.x - p.x) * dx + (q.y - p.y) * dy) / (d || 1);
@@ -329,19 +346,25 @@ export class Match {
         this.applyDamage(q, st.damage, p);
         hitSomething = true;
       }
-      this.pushEvent({ type: 'attack', id: p.id, kind: 'melee', x: p.x + dx * 0.8, y: p.y + dy * 0.8, hit: hitSomething });
+      this.pushEvent({ type: 'attack', id: p.id, kind: 'melee', x: p.x, y: p.y, dx, dy });
     } else {
+      const w = WEAPONS[p.fighter] || { spread: 0.05, falloff: 0.25 };
       const pierce = p.overchargeUntil && this.clock < p.overchargeUntil;
       const dmg = st.damage * (pierce ? 2 : 1);
       const speed = SERVER.PROJECTILE_SPEED;
+      // dispersion du canon : chaque balle part avec un léger angle aléatoire
+      const ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 2 * w.spread;
+      const dxc = Math.cos(ang), dyc = Math.sin(ang);
       this.projectiles.push({
         id: 'pj' + Math.random().toString(36).slice(2, 8),
-        x: p.x + dx * 0.45, y: p.y + dy * 0.45,
-        vx: dx * speed, vy: dy * speed, owner: p.id, dmg,
+        x: p.x + dxc * 0.5, y: p.y + dyc * 0.5,
+        ox: p.x, oy: p.y,
+        vx: dxc * speed, vy: dyc * speed, owner: p.id, dmg,
+        fall: w.falloff, range: st.attack_range,
         ttl: st.attack_range / speed, pierce: !!pierce, hitIds: new Set()
       });
       if (pierce) p.overchargeUntil = 0;
-      this.pushEvent({ type: 'attack', id: p.id, kind: 'ranged', x: p.x, y: p.y });
+      this.pushEvent({ type: 'attack', id: p.id, kind: 'ranged', x: p.x, y: p.y, dx: dxc, dy: dyc });
     }
   }
 
@@ -369,13 +392,24 @@ export class Match {
       for (let s = 0; s < steps && !dead; s++) {
         pj.x += (pj.vx * dt) / steps;
         pj.y += (pj.vy * dt) / steps;
-        if (this.map.collides(pj.x, pj.y, 0.05)) { dead = true; break; }
+        if (this.map.collides(pj.x, pj.y, 0.05)) {
+          this.pushEvent({ type: 'wallhit', x: pj.x, y: pj.y });
+          dead = true; break;
+        }
         for (const q of this.players.values()) {
           if (q.id === pj.owner || !q.alive) continue;
           if (this.clock < q.cloakUntil) continue;
+          if (this.clock < q.spawnProtectUntil) continue;
           if (pj.hitIds.has(q.id)) continue;
           if (Math.hypot(q.x - pj.x, q.y - pj.y) < 0.42) {
-            this.applyDamage(q, pj.dmg, this.players.get(pj.owner));
+            // perte de dégâts avec la distance parcourue
+            const trav = Math.hypot(pj.x - pj.ox, pj.y - pj.oy);
+            const k = 1 - (pj.fall || 0) * Math.min(1, trav / (pj.range || 1));
+            const dealt = pj.dmg * k;
+            this.applyDamage(q, dealt, this.players.get(pj.owner));
+            this.pushEvent({ type: 'hit', x: q.x, y: q.y,
+              ax: pj.ox, ay: pj.oy, victim: q.id,
+              attacker: pj.owner, dmg: Math.round(dealt) });
             pj.hitIds.add(q.id);
             if (!pj.pierce) { dead = true; break; }
           }
@@ -387,6 +421,7 @@ export class Match {
 
   applyDamage(victim, dmg, attacker) {
     if (!victim.alive) return;
+    if (this.clock < victim.spawnProtectUntil) return; // protection de spawn
     let d = dmg;
     if (victim.shieldHp > 0) {
       const absorbed = Math.min(victim.shieldHp, d);
@@ -402,8 +437,9 @@ export class Match {
     }
     if (d <= 0) { if (attacker) attacker.damage += Math.round(dmg); return; }
     victim.hp -= d;
+    victim.lastHitAt = this.clock; // les bots ripostent vers l'agresseur
     if (attacker) {
-      attacker.damage += Math.round(Math.min(d, 50));
+      attacker.damage += Math.round(Math.min(dmg, 50));
       victim.lastHitBy = attacker.id;
     }
     if (victim.hp <= 0) this.killPlayer(victim, attacker);
@@ -433,10 +469,13 @@ export class Match {
   /* ---------------- zones dangereuses ---------------- */
 
   updateHazards(dt) {
+    // phase d'alarme (≤45 s) : les zones dangereuses chauffent deux fois plus
+    const alarm = this.chronoS - this.clock <= 45;
+    const dps = SERVER.HAZARD_DPS * (alarm ? 2 : 1);
     for (const p of this.players.values()) {
       if (!p.alive) continue;
       if (this.map.isHazard(Math.floor(p.x), Math.floor(p.y))) {
-        this.applyDamage(p, SERVER.HAZARD_DPS * dt, null);
+        this.applyDamage(p, dps * dt, null);
       }
     }
   }
@@ -509,16 +548,32 @@ export class Match {
     return pointVisible(this.map, viewer.x, viewer.y, target.x, target.y, SERVER.VISION_RADIUS);
   }
 
-  /* ---------------- snapshots ---------------- */
+  /* ---------------- snapshots ----------------
+   * Événements GLOBAUX (kill, station_done, emote…) → tout le monde.
+   * Événements LOCAUX (attack, hit, wallhit) → seulement les spectateurs qui
+   * voient la position : moins de réseau, et pas de fuite de position. */
 
   sendSnapshots() {
     const events = this.events;
     this.events = [];
     const stations = this.stationsForClient(); // 1× par cycle (pas par viewer)
+    let hasLocal = false;
+    for (const ev of events) if (ev.vis === 'local') { hasLocal = true; break; }
     for (const [userId, ws] of this.sockets) {
       const viewer = this.players.get('h' + userId);
       if (!viewer) continue;
-      this.sendTo(ws, this.snapshotFor(viewer, events, stations));
+      // filtre des événements locaux selon le point de vue (globaux toujours envoyés)
+      let visEvents = events;
+      if (hasLocal) {
+        visEvents = [];
+        for (const ev of events) {
+          if (ev.vis !== 'local') { visEvents.push(ev); continue; }
+          if (pointVisible(this.map, viewer.x, viewer.y, ev.x, ev.y, SERVER.VISION_RADIUS + 2)) {
+            visEvents.push(ev);
+          }
+        }
+      }
+      this.sendTo(ws, this.snapshotFor(viewer, visEvents, stations));
     }
   }
 
@@ -531,7 +586,8 @@ export class Match {
         id: p.id, name: p.uname, fighter: p.fighter, skin: p.skin,
         x: +p.x.toFixed(2), y: +p.y.toFixed(2), dir: p.dir,
         hp: Math.round(p.hp / p.maxHp * 100), cloak: this.clock < p.cloakUntil,
-        shield: p.shieldHp > 0, moving: p.moving
+        shield: p.shieldHp > 0, moving: p.moving,
+        prot: this.clock < p.spawnProtectUntil
       });
     }
     const projectiles = this.projectiles.map(pj => ({
@@ -551,6 +607,7 @@ export class Match {
         armor: Math.round(viewer.armor), alive: viewer.alive,
         attackCd: +viewer.attackCd.toFixed(2), specialCd: +viewer.specialCd.toFixed(2),
         cloak: this.clock < viewer.cloakUntil, shield: viewer.shieldHp > 0,
+        prot: this.clock < viewer.spawnProtectUntil,
         repairing: !!viewer.repairTarget
       },
       players, projectiles, stations: stations || this.stationsForClient(), events

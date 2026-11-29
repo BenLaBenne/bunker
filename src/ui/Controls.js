@@ -1,33 +1,39 @@
-// src/ui/Controls.js — Commandes : joystick tactile (mobile paysage) + clavier
-// configurable (desktop). Boutons d'action contextuels.
+// src/ui/Controls.js — Commandes v3 : joystick tactile gauche (déplacement),
+// zone de visée tactile droite (drag = visée manuelle précise), boutons FIRE /
+// compétence / réparer / carte / AUTO (tir auto avec verrouillage) / plein écran.
+// Desktop inchangé : souris = visée, clic/espace = tir.
 import { h } from './dom.js';
 import { t } from './i18n.js';
-import { state, isBound } from './state.js';
+import { state, isBound, persistSettings } from './state.js';
 
 export class Controls {
-  constructor(root, net) {
+  constructor(root, net, { isTouch = false } = {}) {
     this.net = net;
+    this.isTouch = isTouch;
     this.root = h('div', { class: 'controls-layer' });
     root.append(this.root);
     this.move = { mx: 0, my: 0 };
     this.attackHeld = false;
     this.interactHeld = false;
-    this.aim = { x: 0, y: 1 };
+    this.aim = { x: 0, y: 1 };        // visée drag tactile (normalisée)
+    this.aimActive = false;           // drag de visée en cours
     this.mouse = { x: null, y: null };
     this.onMouseMove = null;
     this.joystickId = null;
     this.joyOrigin = { x: 0, y: 0 };
+    this.aimStickId = null;
+    this.aimOrigin = { x: 0, y: 0 };
+    this.autoFire = isTouch ? (state.settings.autoFire ?? true) : false;
     this.build();
     this.bindKeyboard();
   }
 
   build() {
-    // Joystick : zone invisible à gauche
+    // ---- joystick gauche (déplacement) : zone invisible
     this.joyZone = h('div', { class: 'joystick-zone' });
     this.joyBase = h('div', { class: 'joystick-base' });
     this.joyKnob = h('div', { class: 'joystick-knob' });
     this.joyZone.append(this.joyBase, this.joyKnob);
-    // position de repos : bas-gauche (style Brawl Stars), avant tout toucher
     const restY = () => window.innerHeight - 180;
     this.positionJoy(this.joyBase, 64, restY());
     this.positionJoy(this.joyKnob, 93, restY() + 29);
@@ -56,7 +62,6 @@ export class Controls {
         if (len > 8) {
           this.move.mx = nx / max;
           this.move.my = ny / max;
-          this.aim.x = nx / (len || 1); this.aim.y = ny / (len || 1);
         } else {
           this.move.mx = 0; this.move.my = 0;
         }
@@ -64,7 +69,7 @@ export class Controls {
         e.preventDefault();
       }
     };
-    const endJoy = (e) => {
+    const endJoy = () => {
       if (this.joystickId === null) return;
       this.joystickId = null;
       this.joyZone.classList.remove('active');
@@ -79,7 +84,45 @@ export class Controls {
     window.addEventListener('mousemove', moveJoy);
     window.addEventListener('mouseup', endJoy);
 
-    // Boutons d'action à droite
+    // ---- zone de visée tactile droite (drag = direction de tir)
+    if (this.isTouch) {
+      this.aimZone = h('div', { class: 'aim-zone' });
+      const startAim = (e) => {
+        const touch = e.changedTouches[0];
+        this.aimStickId = touch.identifier;
+        this.aimOrigin = { x: touch.clientX, y: touch.clientY };
+        this.aimActive = true;
+        e.preventDefault();
+      };
+      const moveAim = (e) => {
+        if (this.aimStickId === null) return;
+        for (const touch of e.changedTouches) {
+          if (touch.identifier !== this.aimStickId) continue;
+          const dx = touch.clientX - this.aimOrigin.x;
+          const dy = touch.clientY - this.aimOrigin.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 12) {
+            this.aim.x = dx / d; this.aim.y = dy / d;
+          }
+          e.preventDefault();
+        }
+      };
+      const endAim = (e) => {
+        for (const touch of (e.changedTouches || [])) {
+          if (touch.identifier === this.aimStickId) {
+            this.aimStickId = null;
+            this.aimActive = false; // la direction reste (l'assist reprend la main)
+          }
+        }
+      };
+      this.aimZone.addEventListener('touchstart', startAim, { passive: false });
+      this.aimZone.addEventListener('touchmove', moveAim, { passive: false });
+      this.aimZone.addEventListener('touchend', endAim);
+      this.aimZone.addEventListener('touchcancel', endAim);
+      this.root.append(this.aimZone);
+    }
+
+    // ---- boutons d'action
     this.pad = h('div', { class: 'action-pad' });
     const mkBtn = (label, cls, onPress, onRelease) => {
       const btn = h('button', { class: `abtn ${cls}` }, label);
@@ -104,10 +147,34 @@ export class Controls {
       this.attackHeld = false; this.push();
     });
     this.mapBtn = mkBtn('🗺', '', () => this.onMapToggle?.());
-    // grille : special | interact / map | attack
-    this.pad.append(this.specialBtn, this.interactBtn, this.mapBtn, this.attackBtn);
+    // AUTO : tir auto quand une cible est verrouillée (tactile uniquement)
+    if (this.isTouch) {
+      this.autoBtn = h('button', { class: `abtn auto ${this.autoFire ? 'on' : ''}`, title: 'Tir auto' }, 'AUTO');
+      this.autoBtn.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.autoFire = !this.autoFire;
+        this.autoBtn.classList.toggle('on', this.autoFire);
+        state.settings.autoFire = this.autoFire;
+        persistSettings();
+      }, { passive: false });
+      this.autoBtn.addEventListener('click', () => {
+        this.autoFire = !this.autoFire;
+        this.autoBtn.classList.toggle('on', this.autoFire);
+        state.settings.autoFire = this.autoFire;
+        persistSettings();
+      });
+      // plein écran
+      this.fsBtn = h('button', { class: 'abtn small', title: 'Plein écran' }, '⛶');
+      this.fsBtn.addEventListener('click', () => {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        else document.documentElement.requestFullscreen?.().catch(() => {});
+      });
+    }
+    // grille : special | interact / map | auto | fire
+    this.pad.append(this.specialBtn, this.interactBtn, this.mapBtn);
+    if (this.isTouch) this.pad.append(this.autoBtn, this.fsBtn);
+    this.pad.append(this.attackBtn);
 
-    // Astuce desktop
     this.hint = h('div', { class: 'desktop-hint' },
       'ZQSD/WASD déplacer · Souris viser · Clic / Espace tirer · E réparer · F compétence · M carte'
     );
@@ -149,19 +216,18 @@ export class Controls {
       if (isBound('interact', code)) { this.interactHeld = false; this.push(); }
       this.applyKeys();
     });
-    // Visée souris (desktop) : la position du curseur est convertie en monde
-    // par la GameScene chaque frame (renderer.screenToWorldTiles).
+    // Visée souris (desktop)
     window.addEventListener('mousemove', (e) => {
       if (this.joystickId !== null) return;
       this.mouse.x = e.clientX; this.mouse.y = e.clientY;
       this.onMouseMove?.(e);
     });
     window.addEventListener('mousedown', (e) => {
-      if (e.target.closest('button, input, select, textarea, .sidenav, .content, .modal, .taskmap-overlay, .hud, .center-overlay')) return;
+      if (e.target.closest('button, input, select, textarea, .sidenav, .content, .modal, .taskmap-overlay, .hud, .center-overlay, .action-pad')) return;
       this.attackHeld = true; this.push();
     });
     window.addEventListener('mouseup', (e) => {
-      if (e.target.closest('button, input, select, textarea, .sidenav, .content, .modal, .taskmap-overlay, .hud, .center-overlay')) return;
+      if (e.target.closest('button, input, select, textarea, .sidenav, .content, .modal, .taskmap-overlay, .hud, .center-overlay, .action-pad')) return;
       this.attackHeld = false; this.push();
     });
   }

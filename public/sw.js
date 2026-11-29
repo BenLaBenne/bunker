@@ -1,6 +1,8 @@
 // public/sw.js — Service Worker : cache des assets statiques, réseau pour l'API/WS.
 // Le multijoueur nécessite une connexion : aucune prétention d'être jouable hors ligne.
-const VERSION = 'bunker-v2';
+// Stratégie : index + modules /src = NETWORK-FIRST (déployer = mise à jour immédiate
+// pour tous les joueurs), assets lourds (pixi, icônes) = cache-first.
+const VERSION = 'bunker-v3';
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/', '/index.html', '/css/app.css', '/vendor/pixi.min.js', '/manifest.webmanifest',
@@ -27,20 +29,23 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.pathname.startsWith('/api') || url.pathname === '/ws') return;
 
-  // Cache-first pour les modules et assets ; network-first pour l'index
-  if (url.pathname === '/' || url.pathname === '/index.html') {
+  // index + code du jeu : network-first (une mise à jour déployée est jouée
+  // immédatement, l'ancienne version ne sert que de secours hors ligne)
+  if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname.startsWith('/src/') || url.pathname === '/css/app.css' || url.pathname === '/manifest.webmanifest') {
     event.respondWith((async () => {
       const cache = await caches.open(STATIC_CACHE);
-      const cached = await cache.match('/index.html');
       try {
         const fresh = await fetch(event.request);
-        cache.put('/index.html', fresh.clone());
+        if (fresh.ok) cache.put(event.request, fresh.clone());
         return fresh;
-      } catch { return cached || Response.error(); }
+      } catch {
+        return (await cache.match(event.request)) || Response.error();
+      }
     })());
     return;
   }
 
+  // assets lourds invariants : cache-first
   event.respondWith((async () => {
     const cache = await caches.open(STATIC_CACHE);
     const cached = await cache.match(event.request);

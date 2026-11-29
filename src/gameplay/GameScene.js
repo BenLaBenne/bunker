@@ -1,7 +1,7 @@
-// src/gameplay/GameScene.js — Scène de jeu FORMAT 2 : connecte le réseau, le
-// rendu PixiJS (vue Among Us), le HUD, les contrôles ; applique les snapshots
-// autoritaires, calcule la visée souris, gère les fins de partie
-// (élimination totale OU bunker réparé OU chrono écoulé).
+// src/gameplay/GameScene.js — Scène de jeu FORMAT 2 v3 : connecte le réseau, le
+// rendu PixiJS (lumière, juice, qualité adaptative), le HUD, les contrôles ;
+// applique les snapshots autoritaires, calcule la visée (souris ou ASSIST
+// tactile : verrouillage + tir auto), gère les fins de partie.
 import { Renderer } from '../rendering/Renderer.js';
 import { TextureFactory } from '../rendering/TextureFactory.js';
 import { GameMap } from '../world/GameMap.js';
@@ -33,7 +33,10 @@ export class GameScene {
     this.lastHp = null;
     this.emoteSeq = 0;
     this.ownedEmotes = [];
-    this.crosshair = h('div', { class: 'crosshair hidden' }, '+');
+    this.kills = 0;
+    this.aimDir = { x: 0, y: 1 };   // dernière direction de visée (assist)
+    this.lockTarget = null;          // cible verrouillée (assist tactile)
+    this.alarmOn = false;
     // ensembles réutilisés (aucune allocation par snapshot)
     this._seen = new Set();
     this._seenPj = new Set();
@@ -44,7 +47,6 @@ export class GameScene {
   build() {
     this.pixiHolder = h('div', { id: 'pixi-holder' });
     this.root.append(this.pixiHolder);
-    // écran de chargement
     this.loading = h('div', { class: 'center-overlay' },
       h('div', { class: 'overlay-card', style: { textAlign: 'center', width: '300px' } },
         h('div', { style: { fontSize: '34px', marginBottom: '8px' } }, '☣'),
@@ -52,14 +54,13 @@ export class GameScene {
       )
     );
     this.root.append(this.loading);
-    document.body.append(this.crosshair);
   }
 
   async start() {
     this.renderer = new Renderer();
     await this.renderer.init(this.pixiHolder);
-    this.hud = new HUD(this.root, { onMinimapClick: () => this.taskMap.show() });
-    this.controls = new Controls(this.root, this.net);
+    this.hud = new HUD(this.root, { onMinimapClick: () => this.taskMap.show(), onQuit: () => this.exit() });
+    this.controls = new Controls(this.root, this.net, { isTouch: this.renderer.isTouch });
     this.controls.onMapToggle = () => {
       if (!this.ended) this.taskMap.isOpen ? this.taskMap.hide() : this.taskMap.show();
     };
@@ -74,42 +75,87 @@ export class GameScene {
       }
     });
 
-    // Réseau
     this.net.on('message', (msg) => this.handleMessage(msg));
     if (!this.net.connected) this.net.connect();
-    // file d'attente — flag {queue:true} : rejoué automatiquement à l'ouverture du WS
     if (this.testMap) {
-      // mode test éditeur : partie bot-only via le serveur
       this.net.send({ t: 'queue', mapId: this.testMap.id, test: true }, { queue: true });
     } else {
       this.net.queue(this.mapId, this.roomCode);
     }
     // visée souris : calculée à CHAQUE FRAME par le ticker du renderer (60 Hz)
-    // via ce provider — plus de setInterval séparé, visée parfaitement fluide.
     this.renderer.aimProvider = () => this.computeAim();
+    // exposition QA / tests : fenêtre.__scene.fps()
+    window.__scene = this;
   }
 
-  /** Visée souris : convertit le curseur en coordonnées monde et oriente le tir.
-   *  Appelé chaque frame par le renderer ; renvoie l'état du laser de visée. */
+  /** FPS courant (tests/perf). */
+  fps() { return this.renderer?.perf?.fps || 0; }
+
+  /** Visée : souris (desktop) ou assist tactile (verrouillage cône + tir auto). */
   computeAim() {
     if (!this.renderer?.map || !this.snap || this.ended) return { active: false };
     const self = this.snap.me;
     if (!self.alive) return { active: false };
     let aimX = null, aimY = null;
-    if (this.controls.mouse.x !== null && !('ontouchstart' in window && this.controls.joystickId !== null)) {
+    const touchActive = this.renderer.isTouch && this.controls.joystickId !== null;
+    if (this.controls.mouse.x !== null && !touchActive) {
       const w = this.renderer.screenToWorldTiles(this.controls.mouse.x, this.controls.mouse.y);
       const dx = w.x - self.x, dy = w.y - self.y;
       const len = Math.hypot(dx, dy) || 1;
       if (len > 0.3) { aimX = dx / len; aimY = dy / len; }
+    } else if (this.renderer.isTouch) {
+      // ASSIST tactile : verrouillage du meilleur ennemi visible dans un cône
+      const locked = this.pickTarget(self);
+      if (locked) {
+        // lissage : la visée glisse vers la cible (pas de snap téléporté)
+        const dx = locked.x - self.x, dy = locked.y - self.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const k = 0.35;
+        this.aimDir.x += (dx / len - this.aimDir.x) * k;
+        this.aimDir.y += (dy / len - this.aimDir.y) * k;
+        const l2 = Math.hypot(this.aimDir.x, this.aimDir.y) || 1;
+        aimX = this.aimDir.x / l2; aimY = this.aimDir.y / l2;
+      } else if (this.controls.move.mx || this.controls.move.my) {
+        const len = Math.hypot(this.controls.move.mx, this.controls.move.my) || 1;
+        this.aimDir.x = this.controls.move.mx / len; this.aimDir.y = this.controls.move.my / len;
+        aimX = this.aimDir.x; aimY = this.aimDir.y;
+      } else {
+        aimX = this.aimDir.x; aimY = this.aimDir.y;
+      }
     } else if (this.controls.move.mx || this.controls.move.my) {
       const len = Math.hypot(this.controls.move.mx, this.controls.move.my) || 1;
       aimX = this.controls.move.mx / len; aimY = this.controls.move.my / len;
     }
     if (aimX !== null) {
-      this.net.setInput({ aimX, aimY });
+      // tir auto tactile : bouton FIRE maintenu OU mode AUTO + cible verrouillée
+      const autoFire = this.renderer.isTouch && this.controls.autoFire
+        && this.lockTarget && this.lockTarget.d <= this.attackRange + 0.5;
+      this.net.setInput({ aimX, aimY, attack: this.controls.attackHeld || !!autoFire });
       return { x: aimX, y: aimY, range: this.attackRange, active: true };
     }
     return { active: false };
+  }
+
+  /** Meilleure cible visible : la plus proche dans un cône de 60° autour de la
+   *  visée actuelle (ou du déplacement). Maintient this.lockTarget + distance. */
+  pickTarget(self) {
+    const players = this.snap.players || [];
+    let best = null, bestScore = -1;
+    const ax = this.aimDir.x, ay = this.aimDir.y;
+    for (const p of players) {
+      const fog = this.map.fogState(Math.floor(p.x), Math.floor(p.y));
+      if (fog !== 2) continue; // pas visible par moi → pas lockable
+      const dx = p.x - self.x, dy = p.y - self.y;
+      const d = Math.hypot(dx, dy);
+      if (d > this.attackRange + 1.2 || d < 0.3) continue;
+      const nx = dx / d, ny = dy / d;
+      const dot = nx * ax + ny * ay;
+      if (dot < 0.5 && d > 1.6) continue; // hors cône (sauf très proche)
+      const score = dot * 2 - d * 0.1;    // privilégie l'axe de visée, puis la proximité
+      if (score > bestScore) { bestScore = score; best = { p, d }; }
+    }
+    this.lockTarget = best;
+    return best ? best.p : null;
   }
 
   handleMessage(msg) {
@@ -129,7 +175,6 @@ export class GameScene {
     this.roster = msg.roster || [];
     this.rosterById.clear();
     for (const r of this.roster) this.rosterById.set(r.id, r);
-    // portée d'attaque du fighter sélectionné (cache — plus de find par frame)
     const meR = this.rosterById.get(this.selfId);
     const fighter = state.meta?.fighters?.find(f => f.id === meR?.fighter);
     this.attackRange = fighter?.attack_range || 4;
@@ -142,8 +187,8 @@ export class GameScene {
     this.hud.show();
     this.controls.show();
     this.loading.remove();
-    this.crosshair.classList.remove('hidden');
     this.lastHp = null;
+    this.kills = 0;
     audio.resume();
     audio.startAmbience();
     toast(`☣ ${t('play_solo')} — ${msg.map.name}`);
@@ -151,11 +196,9 @@ export class GameScene {
 
   onSnap(snap) {
     this.snap = snap;
-    // self
     const meRoster = this.rosterById.get(this.selfId);
     const selfData = { ...snap.me, fighter: meRoster?.fighter || 'rust', skin: meRoster?.skin || '', name: null };
     this.renderer.setSelfEntity(selfData);
-    // entités (ensembles réutilisés)
     const seen = this._seen; seen.clear(); seen.add(this.selfId);
     for (const p of snap.players) {
       seen.add(p.id);
@@ -166,7 +209,6 @@ export class GameScene {
       if (!seen.has(id)) stale.push(id);
     }
     for (const id of stale) this.renderer.removeEntity(id);
-    // projectiles
     const seenPj = this._seenPj; seenPj.clear();
     for (const pj of snap.projectiles) { seenPj.add(pj.id); this.renderer.updateProjectile(pj.id, pj); }
     stale.length = 0;
@@ -174,19 +216,25 @@ export class GameScene {
       if (!seenPj.has(id)) stale.push(id);
     }
     for (const id of stale) this.renderer.removeProjectile(id);
-    // stations
     this.renderer.updateStations(snap.stations);
-    // état
     this.hud.updateSnap(snap, this.cfg, state.user?.lang || 'fr');
     this.controls.setSpecialCooldown(snap.me.specialCd);
-    // dégâts subis → flash + son
+    // dégâts subis → flash + son + shake
     if (this.lastHp !== null && snap.me.hp < this.lastHp && snap.me.alive) {
       this.renderer.hurtFlash = 0.4;
+      this.renderer.addTrauma(0.3);
       audio.play('hit');
     }
     this.lastHp = snap.me.hp;
     // événements
     for (const ev of snap.events || []) this.onEvent(ev);
+    // alarme (≤45 s)
+    const alarm = snap.remain <= 45 && snap.remain > 0 && snap.phase === 'playing';
+    if (alarm !== this.alarmOn) {
+      this.alarmOn = alarm;
+      this.renderer.alarm = alarm;
+      if (alarm) { audio.play('alarm'); toast('🚨 ' + t('alarm_warning'), 'error'); }
+    }
     // fog local — chunks sales remontés au renderer (régénération incrémentale)
     this.fogTimer -= 1;
     if (this.fogTimer <= 0) {
@@ -197,21 +245,27 @@ export class GameScene {
         this.hud.updateFogTiles(this.map, res.tiles);
       }
     }
-    // minimap
     this.minimapTimer -= 1;
     if (this.minimapTimer <= 0) {
       this.minimapTimer = 20;
       this.hud.drawMinimap(this.map, { x: snap.me.x, y: snap.me.y }, this.map.stations, snap);
       this.taskMap.updateSnap(this.map, snap, { x: snap.me.x, y: snap.me.y }, state.user?.lang || 'fr');
     }
-    // envoi de l'input
     this.net.flushInput(performance.now());
   }
 
   onEvent(ev) {
+    const R = this.renderer;
     switch (ev.type) {
       case 'kill': {
-        this.renderer.spawnKillFx(0, ev.x, ev.y);
+        R.spawnKillFx(0, ev.x, ev.y);
+        R.addTrauma(ev.killer === this.selfId || ev.victim === this.selfId ? 0.5 : 0.15);
+        R.addPunch(0.22);
+        if (ev.killer === this.selfId) {
+          this.kills++;
+          R.spawnPopup(ev.x, ev.y - 1.2, '+1 ⚔', '#ffd97a');
+          this.hud.setKills(this.kills);
+        }
         const text = ev.killerName
           ? `${ev.killerName} ⚔ ${ev.victimName}`
           : `${ev.victimName} ☠`;
@@ -220,8 +274,38 @@ export class GameScene {
         break;
       }
       case 'attack': {
-        this.renderer.spawnHitFx(0, ev.x, ev.y);
-        audio.play('attack');
+        // flash au canon + recul (visible uniquement si dans le champ de vision)
+        const shooter = R.entities.get(ev.id);
+        if (shooter && !shooter.culled) {
+          const dx = ev.dx ?? 1, dy = ev.dy ?? 0;
+          const mx = ev.x + dx * 0.55, my = ev.y + dy * 0.55;
+          R.spawnMuzzle(mx * 56, my * 56, Math.atan2(dy, dx));
+          shooter.recoil = 1;
+          if (ev.id === this.selfId) R.addTrauma(0.08);
+        }
+        if (ev.id === this.selfId) audio.play('attack');
+        else {
+          const fog = this.map.fogState(Math.floor(ev.x), Math.floor(ev.y));
+          if (fog === 2) audio.play('attack', { dur: 0.07, vol: 0.25 });
+        }
+        break;
+      }
+      case 'hit': {
+        R.spawnHitFx(0, ev.x, ev.y, true);
+        if (ev.victim === this.selfId) {
+          R.addTrauma(0.25);
+          if (ev.ax != null && this.snap) {
+            const me = this.snap.me;
+            R.showHurtDir(Math.atan2(ev.ay - me.y, ev.ax - me.x));
+          }
+        } else if (ev.attacker === this.selfId) {
+          R.spawnPopup(ev.x, ev.y - 0.8, `-${ev.dmg}`, '#ff8d7a');
+          audio.play('hit', { dur: 0.09, vol: 0.3 });
+        }
+        break;
+      }
+      case 'wallhit': {
+        R.spawnWallHit(ev.x, ev.y);
         break;
       }
       case 'station_done': {
@@ -235,11 +319,21 @@ export class GameScene {
         this.hud.pushKill(`🔌 ${ev.name} ${t('reconnected')}`);
         break;
       case 'emote':
-        this.renderer.showEmote(ev.id, ev.text);
+        R.showEmote(ev.id, ev.text);
         break;
       case 'heal':
         audio.play('reward');
         break;
+      case 'special': {
+        const ent = R.entities.get(ev.id);
+        if (ent && !ent.culled) {
+          const s = ev.sp === 'cloak' ? 'glowCyan' : ev.sp === 'shield' ? 'glowCyan'
+            : ev.sp === 'dash' ? 'glowWhite' : ev.sp === 'overcharge' ? 'glowAmber' : 'glowGreen';
+          R.spawnParticle(ent.x * 56, ent.y * 56 - 10, 0, 0, 0.45, R.textures[s], 2.2);
+        }
+        if (ev.id === this.selfId) audio.play('click');
+        break;
+      }
       default: break;
     }
   }
@@ -262,7 +356,6 @@ export class GameScene {
     if (this.ended) return;
     this.ended = true;
     audio.stopAmbience();
-    this.crosshair.classList.add('hidden');
     const isWinner = msg.winners.includes(this.selfId);
     if (msg.winnerType === 'killer') audio.play(isWinner ? 'victory' : 'defeat');
     else if (msg.winnerType === 'repair') audio.play(isWinner ? 'victory' : 'defeat');
@@ -323,8 +416,8 @@ export class GameScene {
     this.net.off('message');
     audio.stopAmbience();
     this.controls?.destroy?.();
-    this.crosshair.remove();
-    this.renderer?.destroy(); // retire aussi le listener resize (évite "renderer is null")
+    window.__scene = null;
+    this.renderer?.destroy();
     this.renderer = null;
     this.root.remove();
   }

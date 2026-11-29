@@ -151,15 +151,15 @@ const defaultMap = {
   floorGrid: grid.map(r => r.join('')),
   walls: { blocks: [], lines: mergeSegments(lines) },
   stations: [
-    { id: 'st_reactor',  type: 'reactor',     x: 6,  y: 5,  duration: 9, weight: 15, name: 'Cœur du réacteur',      name_en: 'Reactor core' },
-    { id: 'st_cooling',  type: 'cooling',     x: 15, y: 5,  duration: 6, weight: 10, name: 'Refroidissement',       name_en: 'Cooling system' },
-    { id: 'st_security', type: 'security',    x: 24, y: 5,  duration: 6, weight: 10, name: 'Système de sécurité',   name_en: 'Security system' },
-    { id: 'st_generator',type: 'generator',   x: 33, y: 5,  duration: 6, weight: 10, name: 'Générateur',            name_en: 'Generator' },
-    { id: 'st_fuse',     type: 'fuse',        x: 39, y: 5,  duration: 5, weight: 10, name: 'Boîte à fusibles',      name_en: 'Fuse box' },
-    { id: 'st_vent',     type: 'ventilation', x: 29, y: 16, duration: 6, weight: 10, name: 'Ventilation',           name_en: 'Ventilation' },
-    { id: 'st_filter',   type: 'filter',      x: 6,  y: 27, duration: 6, weight: 10, name: 'Filtration de l’air',   name_en: 'Air filtration' },
-    { id: 'st_pump',     type: 'pump',        x: 16, y: 27, duration: 6, weight: 10, name: 'Pompe à eau',           name_en: 'Water pump' },
-    { id: 'st_antenna',  type: 'antenna',     x: 26, y: 27, duration: 8, weight: 15, name: 'Antenne de détresse',   name_en: 'Distress antenna' }
+    { id: 'st_reactor',  type: 'reactor',     x: 6,  y: 5,  duration: 22, weight: 15, name: 'Cœur du réacteur',      name_en: 'Reactor core' },
+    { id: 'st_cooling',  type: 'cooling',     x: 15, y: 5,  duration: 15, weight: 10, name: 'Refroidissement',       name_en: 'Cooling system' },
+    { id: 'st_security', type: 'security',    x: 24, y: 5,  duration: 15, weight: 10, name: 'Système de sécurité',   name_en: 'Security system' },
+    { id: 'st_generator',type: 'generator',   x: 33, y: 5,  duration: 15, weight: 10, name: 'Générateur',            name_en: 'Generator' },
+    { id: 'st_fuse',     type: 'fuse',        x: 39, y: 5,  duration: 12, weight: 10, name: 'Boîte à fusibles',      name_en: 'Fuse box' },
+    { id: 'st_vent',     type: 'ventilation', x: 29, y: 16, duration: 15, weight: 10, name: 'Ventilation',           name_en: 'Ventilation' },
+    { id: 'st_filter',   type: 'filter',      x: 6,  y: 27, duration: 15, weight: 10, name: 'Filtration de l’air',   name_en: 'Air filtration' },
+    { id: 'st_pump',     type: 'pump',        x: 16, y: 27, duration: 15, weight: 10, name: 'Pompe à eau',           name_en: 'Water pump' },
+    { id: 'st_antenna',  type: 'antenna',     x: 26, y: 27, duration: 20, weight: 15, name: 'Antenne de détresse',   name_en: 'Distress antenna' }
   ],
   spawns: [
     { x: 14, y: 15 }, { x: 20, y: 17 },   // Cafétéria
