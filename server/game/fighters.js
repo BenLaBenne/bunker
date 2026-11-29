@@ -86,6 +86,19 @@ export function colorHex(c) {
 }
 const colorInt = (c) => parseInt(colorHex(c).slice(1), 16);
 
+/** ID « slug » : minuscules, accents supprimés (é→e), espaces/tirets/apostrophes
+ *  → '_', autres caractères invalides → '_', borné à 2-16 caractères. null si
+ *  rien d'exploitable. Rend le champ ID du panneau admin tolérant
+ *  (« Gunner-2 », « Le Tank »… sont acceptés). */
+function slugId(v) {
+  const id = String(v || '').trim().toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 16);
+  return /^[a-z0-9_]{2,16}$/.test(id) ? id : null;
+}
+
 function safeJson(s, dflt) {
   try {
     const v = typeof s === 'string' ? JSON.parse(s) : s;
@@ -184,8 +197,8 @@ function normalizeSuper(s) {
 
 /** Normalise une ligne BDD (ou un input admin) en fighter jouable. null si invalide. */
 export function normalizeFighter(raw) {
-  const id = String(raw.id || '').trim().toLowerCase();
-  if (!/^[a-z0-9_]{2,16}$/.test(id)) return null;
+  const id = slugId(raw && raw.id);
+  if (!id) return null;
   const name = String(raw.name || '').trim().toUpperCase().slice(0, 14);
   if (!name) return null;
   const atk = normalizeAttack(safeJson(raw.attack, null));
@@ -204,6 +217,16 @@ export function normalizeFighter(raw) {
     attack: atk, super: sup,
     desc: String(raw.desc || raw.descr || '').slice(0, 200)
   };
+}
+
+/** Premier motif de rejet d'un fighter (pour un message d'erreur précis côté admin). */
+export function fighterValidationError(raw) {
+  raw = raw && typeof raw === 'object' ? raw : {};
+  if (!slugId(raw.id)) return 'BAD_ID';
+  if (!String(raw.name || '').trim()) return 'BAD_NAME';
+  if (!normalizeAttack(safeJson(raw.attack, null))) return 'BAD_ATTACK';
+  if (!normalizeSuper(safeJson(raw.super, null))) return 'BAD_SUPER';
+  return 'BAD_FIGHTER';
 }
 
 /** Remplace le roster actif. */
@@ -231,7 +254,7 @@ export async function loadFighters(db) {
 /** Création / mise à jour d'un fighter (panneau admin) + rechargement. */
 export async function upsertFighter(db, input) {
   const f = normalizeFighter(input || {});
-  if (!f) return { error: 'BAD_FIGHTER' };
+  if (!f) return { error: fighterValidationError(input) };
   const sort = clampI(input.sort, 0, 999, 99);
   const existing = await db.query('SELECT id FROM fighters WHERE id = ?', [f.id]);
   if (existing.length) {

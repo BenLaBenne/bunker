@@ -206,7 +206,9 @@ export class Admin {
       <form id="af-form" class="card admin-form">
         <h2>${f.id ? 'MODIFIER : ' + esc(f.name) : 'NOUVEAU FIGHTER'}</h2>
         <div class="fgrid">
-          ${this.field('ID (unique, a-z0-9_)', 'af-id', f.id, 'text')}
+          ${f.id
+            ? `<label class="frow"><span>ID (fixe)</span><input id="af-id" type="text" value="${esc(f.id)}" readonly></label>`
+            : this.field('ID (auto depuis le nom)', 'af-id', f.id, 'text')}
           ${this.field('Nom', 'af-name', f.name, 'text')}
           ${this.field('Rôle', 'af-role', f.role, 'text')}
           ${this.field('Trophées requis', 'af-trophies', f.trophies)}
@@ -256,6 +258,16 @@ export class Admin {
           <button type="button" class="mini-btn" data-act="cancel">ANNULER</button>
         </div>
       </form>`;
+    // Nouveau fighter : l'ID se génère automatiquement depuis le nom (modifiable).
+    if (!f.id) {
+      const nameEl = box.querySelector('#af-name'), idEl = box.querySelector('#af-id');
+      if (nameEl && idEl) {
+        const slug = (v) => String(v || '').trim().toLowerCase().normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9_]+/g, '_')
+          .replace(/^_+|_+$/g, '').slice(0, 16);
+        nameEl.addEventListener('input', () => { idEl.value = slug(nameEl.value); });
+      }
+    }
     box.scrollTop = 0;
   }
 
@@ -306,12 +318,27 @@ export class Admin {
         descr: document.getElementById('af-sdescr').value
       }
     };
+    // Même slugification que le serveur (accents → nuls, espaces/tirets → '_')
+    f.id = f.id.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16);
+    if (!/^[a-z0-9_]{2,16}$/.test(f.id)) {
+      this.cb.toast('ID invalide : 2 à 16 caractères (lettres, chiffres, _)');
+      return;
+    }
+    if (!String(f.name).trim()) { this.cb.toast('Nom du fighter requis'); return; }
+    const MSG = {
+      BAD_ID: 'ID invalide : 2 à 16 caractères (lettres, chiffres, _)',
+      BAD_NAME: 'Nom du fighter requis',
+      BAD_ATTACK: 'Attaque invalide — vérifie son type',
+      BAD_SUPER: 'Super invalide — vérifie son type',
+      BAD_FIGHTER: 'Fighter incomplet — vérifie les champs'
+    };
     try {
       await api.adminSaveFighter(f);
       this.cb.toast('Fighter enregistré — actif à la prochaine partie');
       this.formOpen = null;
       this.renderFighters();
-    } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message || 'SERVER_ERROR')); }
+    } catch (er) { this.cb.toast('Erreur : ' + (MSG[er.code] || er.code || er.message || 'SERVER_ERROR')); }
   }
 
   // ================= CARTES =================

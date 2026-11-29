@@ -162,9 +162,62 @@ export async function migrateColumns(db) {
   }
 }
 
+/** La table `maps` v2 de production a une PK `id VARCHAR(32)` SANS valeur par
+ *  défaut : tout INSERT v3 (id omis) échoue avec une violation NOT NULL →
+ *  SERVER_ERROR dans le panneau admin. Si le type d'id n'est pas entier, on
+ *  reconstruit la table au format v3 en une seule transaction (les lignes au
+ *  format v3 sont conservées ; les lignes v2 seront nettoyées par le seed). */
+async function rebuildMapsIfLegacy(db) {
+  let legacy = false;
+  try {
+    if (db.dialect === 'postgres') {
+      const rows = await db.query(
+        `SELECT data_type FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = 'maps' AND column_name = 'id'`);
+      legacy = rows.length > 0 && String(rows[0].data_type).toLowerCase() !== 'integer';
+    } else {
+      const cols = await db.query('PRAGMA table_info(maps)');
+      const idCol = cols.find(c => c.name === 'id');
+      legacy = !!idCol && String(idCol.type || '').toUpperCase() !== 'INTEGER';
+    }
+  } catch (err) { console.warn('[db] inspection maps.id :', err.message); return; }
+  if (!legacy) return;
+  try {
+    const before = await db.query('SELECT COUNT(*) AS c FROM maps');
+    const n = Number(before[0] && before[0].c) || 0;
+    if (db.dialect === 'postgres') {
+      await db.exec(`
+        DROP TABLE IF EXISTS maps_rebuild;
+        CREATE TABLE maps_rebuild (
+          id SERIAL PRIMARY KEY, name VARCHAR(32) NOT NULL, data TEXT NOT NULL,
+          published SMALLINT DEFAULT 0, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);
+        INSERT INTO maps_rebuild (name, data, published, created_at, updated_at)
+          SELECT name, data, published, created_at, updated_at FROM maps
+          WHERE id ~ '^[0-9]+$' AND name IS NOT NULL AND data IS NOT NULL;
+        DROP TABLE maps;
+        ALTER TABLE maps_rebuild RENAME TO maps;
+        CREATE INDEX IF NOT EXISTS idx_maps_published ON maps(published);`);
+    } else {
+      await db.exec(`
+        DROP TABLE IF EXISTS maps_rebuild;
+        CREATE TABLE maps_rebuild (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, data TEXT NOT NULL,
+          published INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+        INSERT INTO maps_rebuild (name, data, published, created_at, updated_at)
+          SELECT name, data, published, created_at, updated_at FROM maps
+          WHERE id GLOB '[0-9]*' AND name IS NOT NULL AND data IS NOT NULL;
+        DROP TABLE maps;
+        ALTER TABLE maps_rebuild RENAME TO maps;
+        CREATE INDEX IF NOT EXISTS idx_maps_published ON maps(published);`);
+    }
+    console.log(`[db] migration : table « maps » reconstruite (id ${db.dialect === 'postgres' ? 'SERIAL' : 'AUTOINCREMENT'}, ${n} ligne(s) avant)`);
+  } catch (err) { console.warn('[db] reconstruction maps impossible (table conservée) :', err.message); }
+}
+
 /** Sauvegarde complète au boot. */
 export async function runMigrations(db) {
   for (const sql of schemaStatements(db.dialect)) await db.exec(sql);
+  await rebuildMapsIfLegacy(db);
   await migrateColumns(db);
   console.log(`[db] Schéma prêt (${db.dialect})`);
 }

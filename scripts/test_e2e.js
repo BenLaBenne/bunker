@@ -110,9 +110,15 @@ async function main() {
   const fDel = await (await fetch(BASE + '/api/fighters', { headers: { Cookie: cookie } })).json();
   ok('roster revenu à 6 fighters', fDel.fighters.length === 6, `${fDel.fighters.length}`);
   ok('fighter du joueur réinitialisé après suppression', fDel.selected === 'ranger', fDel.selected);
-  const badF = await fetch(BASE + '/api/admin/fighters',
+  // L'ID « BAD ID! » est slugifié en « bad_id » (comportement voulu) → accepté puis supprimé
+  const slugF = await fetch(BASE + '/api/admin/fighters',
     { method: 'POST', headers: H, body: JSON.stringify({ fighter: { ...NEO, id: 'BAD ID!' } }) });
-  ok('fighter avec id invalide refusé (400)', badF.status === 400);
+  ok('fighter « BAD ID! » slugifié en bad_id (200)', slugF.status === 200);
+  const badDel = await fetch(BASE + '/api/admin/fighters/bad_id/delete', { method: 'POST', headers: H });
+  ok('slug bad_id supprimé', badDel.status === 200);
+  const badF = await fetch(BASE + '/api/admin/fighters',
+    { method: 'POST', headers: H, body: JSON.stringify({ fighter: { ...NEO, id: '!' } }) });
+  ok('fighter avec id réellement invalide refusé (400)', badF.status === 400);
 
   // CRUD cartes : liste seedée → créer brouillon → publier → supprimer
   const maps0 = await (await fetch(BASE + '/api/admin/maps', { headers: { Cookie: cookie } })).json();
