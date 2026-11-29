@@ -5,6 +5,7 @@ import { h, clear, toast } from '../ui/dom.js';
 import { t } from '../ui/i18n.js';
 import { api } from '../ui/api.js';
 import { audio } from '../audio/AudioManager.js';
+<<<<<<< HEAD
 import { SkinEditor } from './SkinEditor.js';
 import { MapEditor } from '../game/MapEditor.js';
 
@@ -14,6 +15,16 @@ export class AdminPanel {
     root.append(this.root);
     this.onExit = onExit;
     this.onPlay = onPlay;
+=======
+import { MapEditor } from './MapEditor.js';
+import { SkinEditor } from './SkinEditor.js';
+
+export class AdminPanel {
+  constructor(root, { onExit }) {
+    this.root = h('div', { class: 'scene' });
+    root.append(this.root);
+    this.onExit = onExit;
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.current = 'players';
   }
 
@@ -242,7 +253,11 @@ export class AdminPanel {
         h('span', { class: `muted ${m.published ? '' : ''}` }, m.published ? '✅ publiée' : '📝 brouillon'),
         h('span', { class: 'muted' }, new Date(m.updated_at).toLocaleString()),
         h('div', { class: 'right row' },
+<<<<<<< HEAD
           h('button', { class: 'btn small primary', onclick: () => { this.openEditor(m.id); } }, '✏ ' + t('edit')),
+=======
+          h('button', { class: 'btn small primary', onclick: () => { this.editor = new MapEditor(this.root, m.id, () => this.show('maps')); } }, '✏ ' + t('edit')),
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
           h('button', {
             class: 'btn small', onclick: async () => {
               await api.post('/api/admin/maps', { id: m.id + '_copy', duplicateOf: m.id });
@@ -272,7 +287,11 @@ export class AdminPanel {
           try {
             const res = await api.post('/api/admin/maps', { id: this.newMapInput.value });
             this.show('maps');
+<<<<<<< HEAD
             this.openEditor(res.id);
+=======
+            this.editor = new MapEditor(this.root, res.id, () => this.show('maps'));
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
           } catch (e) { toast(e.message, 'error'); }
         }
       }, '＋ ', t('create'))
@@ -280,6 +299,7 @@ export class AdminPanel {
     content.append(panel);
   }
 
+<<<<<<< HEAD
   /** Éditeur format 2 (adaptateur admin) */
   openEditor(mapId) {
     clear(this.root);
@@ -295,6 +315,8 @@ export class AdminPanel {
     });
   }
 
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   /* ================= Fighters ================= */
 
   async render_fighters(content) {

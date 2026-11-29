@@ -13,8 +13,11 @@ export class Controls {
     this.attackHeld = false;
     this.interactHeld = false;
     this.aim = { x: 0, y: 1 };
+<<<<<<< HEAD
     this.mouse = { x: null, y: null };
     this.onMouseMove = null;
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.joystickId = null;
     this.joyOrigin = { x: 0, y: 0 };
     this.build();
@@ -109,7 +112,11 @@ export class Controls {
 
     // Astuce desktop
     this.hint = h('div', { class: 'desktop-hint' },
+<<<<<<< HEAD
       'ZQSD/WASD déplacer · Souris viser · Clic / Espace tirer · E réparer · F compétence · M carte'
+=======
+      'ZQSD/WASD déplacer · Espace attaquer · E interagir · F compétence · M carte'
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     );
 
     this.root.append(this.joyZone, this.pad, this.hint);
@@ -149,6 +156,7 @@ export class Controls {
       if (isBound('interact', code)) { this.interactHeld = false; this.push(); }
       this.applyKeys();
     });
+<<<<<<< HEAD
     // Visée souris (desktop) : la position du curseur est convertie en monde
     // par la GameScene chaque frame (renderer.screenToWorldTiles).
     window.addEventListener('mousemove', (e) => {
@@ -162,6 +170,25 @@ export class Controls {
     });
     window.addEventListener('mouseup', (e) => {
       if (e.target.closest('button, input, select, textarea, .sidenav, .content, .modal, .taskmap-overlay, .hud, .center-overlay')) return;
+=======
+    // Visée souris (desktop) : la direction du curseur définit l'axe de tir
+    window.addEventListener('mousemove', (e) => {
+      if (this.joystickId !== null) return;
+      const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+      const dx = e.clientX - cx, dy = e.clientY - cy;
+      const len = Math.hypot(dx, dy) || 1;
+      if (len > 24) {
+        this.aim.x = dx / len; this.aim.y = dy / len;
+        if (!this.move.mx && !this.move.my) this.push();
+      }
+    });
+    window.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button, input, select, textarea, .sidenav, .content, .modal')) return;
+      this.attackHeld = true; this.push();
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.target.closest('button, input, select, textarea, .sidenav, .content, .modal')) return;
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
       this.attackHeld = false; this.push();
     });
   }

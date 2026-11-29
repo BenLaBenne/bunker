@@ -91,6 +91,7 @@ async function main() {
   const clans = await req(jar2, 'GET', '/api/clans');
   check('clan listé', clans.data.clans?.some(c => c.name.startsWith('TestClan')));
 
+<<<<<<< HEAD
   console.log('== 7. Maps personnelles (éditeur) ==');
   const myMap = await req(jar1, 'POST', '/api/maps/mine', { name: 'TestMap' });
   check('création map perso', myMap.status === 200 && myMap.data.id);
@@ -130,6 +131,25 @@ async function main() {
   check('résultats envoyés', match.resultsReceived);
 
   console.log('== 9. Résultats persistés ==');
+=======
+  console.log('== 7. Partie WebSocket (1 humain + bots) ==');
+  // Accélère la partie via la config admin (appliquée à chaud) : sans cela, une
+  // partie où les bots ne se rencontrent pas peut durer ~7 min (réparation+radiation).
+  const cfgSet = await req(jar1, 'PUT', '/api/admin/config', {
+    config: { lobbyCountdownS: 2, repairTimeS: 25, radiationAlertS: 3, radiationGraceS: 10, evacTimeS: 20 }
+  });
+  check('config appliquée à chaud', cfgSet.status === 200);
+  const match = await runMatch(jar1, U1);
+  check('init reçu (map 3 étages)', match.gotInit && match.mapFloors === 3);
+  check('bots remplissent à 10', match.rosterSize === 10, `roster=${match.rosterSize}`);
+  check('snapshots reçus', match.snapCount > 20, `count=${match.snapCount}`);
+  check('autres entités visibles', match.othersSeen > 0);
+  check('tâches partagées dans snap', match.tasksCount >= 9);
+  check('match terminé', match.ended, `winnerType=${match.winnerType}`);
+  check('résultats envoyés', match.resultsReceived);
+
+  console.log('== 8. Résultats persistés ==');
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   await new Promise(r => setTimeout(r, 1200));
   const meAfter = await req(jar1, 'GET', '/api/me');
   check('matches comptés', meAfter.data.user.matches >= 1, `matches=${meAfter.data.user?.matches}`);
@@ -137,7 +157,11 @@ async function main() {
   const matches = await req(jar1, 'GET', '/api/admin/matches');
   check('match en base', matches.data.matches?.length >= 1);
 
+<<<<<<< HEAD
   console.log('== 10. Quêtes / Pass / Cadeaux / News ==');
+=======
+  console.log('== 9. Quêtes / Pass / Cadeaux / News ==');
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   const quests = await req(jar1, 'GET', '/api/quests');
   check('quêtes chargées', quests.data.quests?.length >= 10);
   const progressQ = quests.data.quests.find(q => q.id === 'd_matches1');
@@ -161,12 +185,20 @@ async function main() {
   const newsList = await req(jar2, 'GET', '/api/news');
   check('news visible', newsList.data.news?.some(n => n.title === 'Test news'));
 
+<<<<<<< HEAD
   console.log('== 11. Admin logs ==');
+=======
+  console.log('== 10. Admin logs ==');
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   const logs = await req(jar1, 'GET', '/api/admin/logs');
   check('logs enregistrés', logs.data.logs?.length >= 2, `logs=${logs.data.logs?.length}`);
   check('logs contiennent gift+news', logs.data.logs.some(l => l.action === 'gift_create') && logs.data.logs.some(l => l.action === 'news_create'));
 
+<<<<<<< HEAD
   console.log('== 12. Sons admin (synthèse/fichier) ==');
+=======
+  console.log('== 11. Sons admin (synthèse/fichier) ==');
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   const sounds = await req(jar1, 'GET', '/api/admin/sounds');
   check('sons listés', sounds.data.sounds?.length >= 12);
   const sndUpd = await req(jar1, 'PUT', `/api/admin/sounds/${sounds.data.sounds[0].id}`, {
@@ -174,7 +206,11 @@ async function main() {
   });
   check('paramètres son modifiés', sndUpd.status === 200);
 
+<<<<<<< HEAD
   console.log('== 13. Sécurité upload (data URL invalide) ==');
+=======
+  console.log('== 12. Sécurité upload (data URL invalide) ==');
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   const badTex = await req(jar1, 'POST', '/api/admin/textures', { data: 'data:image/png;base64,AAAA', name: 'bad' });
   check('upload invalide rejeté', badTex.status === 400);
 
@@ -192,8 +228,13 @@ async function main() {
 function runMatch(jar, uname) {
   return new Promise(async (resolve) => {
     const res = {
+<<<<<<< HEAD
       gotInit: false, mapFormat: 0, rosterSize: 0, snapCount: 0,
       othersSeen: 0, stationsCount: 0, ended: false, winnerType: null, resultsReceived: false
+=======
+      gotInit: false, mapFloors: 0, rosterSize: 0, snapCount: 0,
+      othersSeen: 0, tasksCount: 0, ended: false, winnerType: null, resultsReceived: false
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     };
     // WebSocket avec cookie de session
     const wsModule = await import('ws');
@@ -207,7 +248,11 @@ function runMatch(jar, uname) {
       try { msg = JSON.parse(raw.toString()); } catch { return; }
       if (msg.t === 'init') {
         res.gotInit = true;
+<<<<<<< HEAD
         res.mapFormat = msg.map?.format || 0;
+=======
+        res.mapFloors = msg.map?.floors?.length || 0;
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
         res.rosterSize = (msg.roster || []).length;
         // dès l'init : attaque en continu + avancée
         attackTimer = setInterval(() => {
@@ -216,7 +261,12 @@ function runMatch(jar, uname) {
       } else if (msg.t === 'snap') {
         res.snapCount++;
         res.othersSeen = Math.max(res.othersSeen, (msg.players || []).length);
+<<<<<<< HEAD
         res.stationsCount = (msg.stations || []).length;
+=======
+        res.tasksCount = (msg.tasks || []).length;
+        // rester appuyé sur interact pour réparer quand une tâche est proche
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
         for (const ev of msg.events || []) {
           if (ev.type === 'kill' && ev.killerName === uname) res.kills = (res.kills || 0) + 1;
         }

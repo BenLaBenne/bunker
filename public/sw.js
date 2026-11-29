@@ -1,6 +1,10 @@
 // public/sw.js — Service Worker : cache des assets statiques, réseau pour l'API/WS.
 // Le multijoueur nécessite une connexion : aucune prétention d'être jouable hors ligne.
+<<<<<<< HEAD
 const VERSION = 'bunker-v2';
+=======
+const VERSION = 'bunker-v1';
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/', '/index.html', '/css/app.css', '/vendor/pixi.min.js', '/manifest.webmanifest',

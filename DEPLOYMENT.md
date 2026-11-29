@@ -113,6 +113,7 @@ git add -A && git commit -m "update" && git push
 
 Render auto-redeploys on push. Database schema changes: `server/db/schema.js` runs `CREATE TABLE IF NOT EXISTS` on boot, so new tables appear automatically. For altering **existing** columns, add an explicit migration in `schema.js`.
 
+<<<<<<< HEAD
 ### Upgrading to Gameplay v2 ("Among Us" edition)
 
 The current version ships a complete gameplay overhaul (single floor, wall lines,
@@ -127,6 +128,8 @@ Players' old personal maps created with the legacy admin editor remain playable:
 the server converts them on the fly to format 2 (walls become solid blocks on
 floor 1 only). New maps must be created with the in-game **Maps** editor.
 
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 ## 6. Troubleshooting
 
 | Symptom | Cause / fix |

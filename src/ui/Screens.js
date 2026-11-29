@@ -93,7 +93,11 @@ export class Screens {
     const lang = state.user?.lang || 'fr';
     const u = state.user;
     const NAV = [
+<<<<<<< HEAD
       ['play', '▶', t('play')], ['maps', '🗺', t('maps_editor')], ['shop', '🛒', t('shop')], ['fighters', '🥊', t('fighters')],
+=======
+      ['play', '▶', t('play')], ['shop', '🛒', t('shop')], ['fighters', '🥊', t('fighters')],
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
       ['friends', '👥', t('friends')], ['clans', '🛡', t('clans')], ['pass', '🎟', t('pass')],
       ['quests', '📜', t('quests')], ['leaderboard', '🏆', t('leaderboard')],
       ['news', '📰', t('news')], ['gifts', '🎁', t('gifts')], ['settings', '⚙', t('settings')]
@@ -236,6 +240,7 @@ export class Screens {
     // aperçu : charge la map depuis l'API publique si publiée
     api.get(`/api/map-preview/${mapId}`).then(d => {
       const ctx = canvas.getContext('2d');
+<<<<<<< HEAD
       ctx.fillStyle = '#07090b'; ctx.fillRect(0, 0, 200, 100);
       const data = d.data;
       if (data.format === 2) {
@@ -259,13 +264,21 @@ export class Screens {
         return;
       }
       // legacy
+=======
+      ctx.fillStyle = '#050705'; ctx.fillRect(0, 0, 200, 100);
+      const data = d.data;
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
       const fl = data.floors[0];
       const sx = 200 / data.w, sy = 100 / data.h;
       fl.grid.forEach((row, y) => {
         for (let x = 0; x < row.length; x++) {
           const ch = row[x];
           if (ch === ' ') continue;
+<<<<<<< HEAD
           ctx.fillStyle = ch === '#' ? '#1c241e' : '#2b332c';
+=======
+          ctx.fillStyle = ch === '#' ? '#1c241e' : ch === 'e' ? '#1f4a2a' : '#2b332c';
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
           ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
         }
       });
@@ -281,6 +294,7 @@ export class Screens {
     return m ? (state.user.lang === 'en' ? m.name_en : m.name) : state.currentMapId;
   }
 
+<<<<<<< HEAD
   /* ================= écran MAPS (éditeur intégré) ================= */
 
   async renderMaps(content) {
@@ -394,6 +408,8 @@ export class Screens {
     }).catch(() => {});
   }
 
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   /* ================= BOUTIQUE ================= */
 
   async renderShop(content) {
@@ -1016,7 +1032,10 @@ export class Screens {
 /* Enregistrement des écrans */
 screenRenderers = {
   play: Screens.prototype.renderPlay,
+<<<<<<< HEAD
   maps: Screens.prototype.renderMaps,
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   shop: Screens.prototype.renderShop,
   fighters: Screens.prototype.renderFighters,
   friends: Screens.prototype.renderFriends,

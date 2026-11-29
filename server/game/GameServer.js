@@ -23,7 +23,11 @@ export class GameServer {
   async getMap(mapId) {
     const cached = this.mapCache.get(mapId);
     if (cached && Date.now() - cached.at < 30000) return cached.map;
+<<<<<<< HEAD
     const rows = await this.db.query('SELECT data FROM maps WHERE id = ? AND (published = 1 OR owner_id IS NOT NULL)', [mapId]);
+=======
+    const rows = await this.db.query('SELECT data FROM maps WHERE id = ? AND published = 1', [mapId]);
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     if (!rows.length) return null;
     let data = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
     data.id = mapId;
@@ -32,6 +36,7 @@ export class GameServer {
     return map;
   }
 
+<<<<<<< HEAD
   /** Vérifie qu'un joueur peut jouer une map : publiée, à lui, ou mode test. */
   async canPlay(mapId, user, test) {
     const rows = await this.db.query('SELECT published, owner_id FROM maps WHERE id = ?', [mapId]);
@@ -41,6 +46,8 @@ export class GameServer {
     return Number(rows[0].owner_id) === Number(user?.id); // sa propre map
   }
 
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   async getFighters() {
     if (this.fightersCache && Date.now() - this.fightersCache.at < 30000) return this.fightersCache.map;
     const rows = await this.db.query('SELECT * FROM fighters WHERE published = 1 ORDER BY sort');
@@ -88,6 +95,7 @@ export class GameServer {
       return this.joinRoom(room, user, ws, cfg);
     }
 
+<<<<<<< HEAD
     // Map jouable ? (publiée, ou map personnelle du joueur)
     const target = mapId || 'bunker_a7';
     if (!(await this.canPlay(target, user, false))) return { ok: false, error: 'MAP_NOT_AVAILABLE' };
@@ -95,11 +103,20 @@ export class GameServer {
     // Salle publique en attente pour cette map ?
     for (const room of this.rooms.values()) {
       if (room.phase === 'waiting' && room.mapId === target
+=======
+    // Salle publique en attente pour cette map ?
+    for (const room of this.rooms.values()) {
+      if (room.phase === 'waiting' && room.mapId === (mapId || 'bunker_a7')
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
           && !room.testMode && room.humans.length < cfg.maxPlayers) {
         return this.joinRoom(room, user, ws, cfg);
       }
     }
+<<<<<<< HEAD
     const room = this.createRoom(target, false);
+=======
+    const room = this.createRoom(mapId || 'bunker_a7', false);
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     return this.joinRoom(room, user, ws, cfg);
   }
 
@@ -117,9 +134,13 @@ export class GameServer {
     });
     this.userRoom.set(user.id, room.id);
     if (room.phase === 'waiting' && !room.countdownEndsAt) {
+<<<<<<< HEAD
       // Solo (vs bots) : lancement quasi immédiat ; multijoueur : lobby normal
       const waitS = room.humans.length === 1 ? 4 : (cfg.lobbyCountdownS || 12);
       room.countdownEndsAt = Date.now() + waitS * 1000;
+=======
+      room.countdownEndsAt = Date.now() + (cfg.lobbyCountdownS || 12) * 1000;
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     }
     // Salle pleine → démarrage immédiat
     if (room.humans.length >= cfg.maxPlayers) {

@@ -1,14 +1,23 @@
+<<<<<<< HEAD
 // src/gameplay/GameScene.js — Scène de jeu FORMAT 2 : connecte le réseau, le
 // rendu PixiJS (vue Among Us), le HUD, les contrôles ; applique les snapshots
 // autoritaires, calcule la visée souris, gère les fins de partie
 // (élimination totale OU bunker réparé OU chrono écoulé).
+=======
+// src/gameplay/GameScene.js — Scène de jeu : connecte le réseau, le rendu PixiJS,
+// le HUD, les contrôles et la carte des tâches ; applique les snapshots autoritaires.
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 import { Renderer } from '../rendering/Renderer.js';
 import { TextureFactory } from '../rendering/TextureFactory.js';
 import { GameMap } from '../world/GameMap.js';
 import { HUD } from '../ui/HUD.js';
 import { Controls } from '../ui/Controls.js';
 import { TaskMap } from '../ui/TaskMap.js';
+<<<<<<< HEAD
 import { h, toast } from '../ui/dom.js';
+=======
+import { h, clear, toast } from '../ui/dom.js';
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 import { t } from '../ui/i18n.js';
 import { audio } from '../audio/AudioManager.js';
 import { state, refreshUser } from '../ui/state.js';
@@ -29,9 +38,15 @@ export class GameScene {
     this.fogTimer = 0;
     this.minimapTimer = 0;
     this.lastHp = null;
+<<<<<<< HEAD
     this.emoteSeq = 0;
     this.ownedEmotes = [];
     this.crosshair = h('div', { class: 'crosshair hidden' }, '+');
+=======
+    this.lastRad = 0;
+    this.emoteSeq = 0;
+    this.ownedEmotes = [];
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.build();
   }
 
@@ -46,18 +61,26 @@ export class GameScene {
       )
     );
     this.root.append(this.loading);
+<<<<<<< HEAD
     document.body.append(this.crosshair);
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   }
 
   async start() {
     this.renderer = new Renderer();
     await this.renderer.init(this.pixiHolder);
+<<<<<<< HEAD
+=======
+    this.renderer.onFloorSwitch = (f) => toast(`⬆ ${t('floor')} ${f + 1}`);
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.hud = new HUD(this.root, { onMinimapClick: () => this.taskMap.show() });
     this.controls = new Controls(this.root, this.net);
     this.controls.onMapToggle = () => {
       if (!this.ended) this.taskMap.isOpen ? this.taskMap.hide() : this.taskMap.show();
     };
     this.controls.onEmote = () => this.cycleEmote();
+<<<<<<< HEAD
     this.controls.onMouseMove = () => { /* visée calculée chaque frame dans tick */ };
     this.taskMap = new TaskMap(this.root, {
       onClose: () => {},
@@ -65,12 +88,22 @@ export class GameScene {
         this.taskMap.hide();
         this.targetStation = st;
         toast(`🎯 ${(state.user?.lang === 'en' ? st.name_en : st.name) || st.id}`);
+=======
+    this.taskMap = new TaskMap(this.root, {
+      onClose: () => {},
+      onTaskClick: (task) => {
+        // ferme la carte : la flèche vers l'objectif est gérée par le HUD minicarte
+        this.taskMap.hide();
+        this.targetTask = task;
+        toast(`🎯 ${(state.user?.lang === 'en' ? task.name_en : task.name) || task.id}`);
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
       }
     });
 
     // Réseau
     this.net.on('message', (msg) => this.handleMessage(msg));
     if (!this.net.connected) this.net.connect();
+<<<<<<< HEAD
     // file d'attente — flag {queue:true} : rejoué automatiquement à l'ouverture du WS
     if (this.testMap) {
       // mode test éditeur : partie bot-only via le serveur
@@ -105,6 +138,15 @@ export class GameScene {
     } else {
       this.renderer.aim = { ...this.renderer.aim, active: false };
     }
+=======
+    // file d'attente
+    if (this.testMap) {
+      // mode test éditeur : la map est chargée localement, partie bot-only via le serveur
+      this.net.send({ t: 'queue', mapId: this.testMap.id, test: true });
+    } else {
+      this.net.queue(this.mapId, this.roomCode);
+    }
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   }
 
   handleMessage(msg) {
@@ -130,7 +172,10 @@ export class GameScene {
     this.hud.show();
     this.controls.show();
     this.loading.remove();
+<<<<<<< HEAD
     this.crosshair.classList.remove('hidden');
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.lastHp = null;
     audio.resume();
     audio.startAmbience();
@@ -139,10 +184,18 @@ export class GameScene {
 
   onSnap(snap) {
     this.snap = snap;
+<<<<<<< HEAD
     // self
     const meRoster = this.roster.find(r => r.id === this.selfId);
     const selfData = { ...snap.me, fighter: meRoster?.fighter || 'rust', skin: meRoster?.skin || '', name: null };
     this.renderer.setSelfEntity(selfData);
+=======
+    //self
+    const meRoster = this.roster.find(r => r.id === this.selfId);
+    const selfData = { ...snap.me, fighter: meRoster?.fighter || 'rust', skin: meRoster?.skin || '', name: null };
+    this.renderer.setSelfEntity(selfData);
+    this.renderer.switchFloor(snap.me.floor);
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     // entités
     const seen = new Set([this.selfId]);
     for (const p of snap.players) {
@@ -158,9 +211,14 @@ export class GameScene {
     for (const id of [...this.renderer.projectiles.keys()]) {
       if (!seenPj.has(id)) this.renderer.removeProjectile(id);
     }
+<<<<<<< HEAD
     // stations
     this.renderer.updateStations(snap.stations);
     // état
+=======
+    // état
+    this.renderer.radiationLevel = snap.rad;
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.hud.updateSnap(snap, this.cfg, state.user?.lang || 'fr');
     this.controls.setSpecialCooldown(snap.me.specialCd);
     // dégâts subis → flash + son
@@ -169,21 +227,39 @@ export class GameScene {
       audio.play('hit');
     }
     this.lastHp = snap.me.hp;
+<<<<<<< HEAD
+=======
+    if (snap.rad !== this.lastRad) {
+      if (snap.rad === 1) audio.play('alarm');
+      if (snap.rad === 2) audio.play('alarm');
+      if (snap.rad === 0 && this.lastRad > 0) audio.play('reward');
+      this.lastRad = snap.rad;
+    }
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     // événements
     for (const ev of snap.events || []) this.onEvent(ev);
     // fog local
     this.fogTimer -= 1;
     if (this.fogTimer <= 0) {
       this.fogTimer = 12;
+<<<<<<< HEAD
       const changed = this.map.updateFog(snap.me.x, snap.me.y, this.cfg.visionRadius || 8);
+=======
+      const changed = this.map.updateFog(snap.me.floor, snap.me.x, snap.me.y, this.cfg.visionRadius || 9);
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
       if (changed) this.renderer.fogDirty = true;
     }
     // minimap
     this.minimapTimer -= 1;
     if (this.minimapTimer <= 0) {
       this.minimapTimer = 20;
+<<<<<<< HEAD
       this.hud.drawMinimap(this.map, { x: snap.me.x, y: snap.me.y }, this.map.stations, snap);
       this.taskMap.updateSnap(this.map, snap, { x: snap.me.x, y: snap.me.y }, state.user?.lang || 'fr');
+=======
+      this.hud.drawMinimap(this.map, snap.me.floor, { x: snap.me.x, y: snap.me.y }, this.map.tasks, snap);
+      this.taskMap.updateSnap(this.map, snap, { x: snap.me.x, y: snap.me.y, floor: snap.me.floor }, state.user?.lang || 'fr');
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     }
     // envoi de l'input
     this.net.flushInput(performance.now());
@@ -192,7 +268,11 @@ export class GameScene {
   onEvent(ev) {
     switch (ev.type) {
       case 'kill': {
+<<<<<<< HEAD
         this.renderer.spawnKillFx(0, ev.x, ev.y);
+=======
+        this.renderer.spawnKillFx(ev.floor, ev.x, ev.y);
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
         const text = ev.killerName
           ? `${ev.killerName} ⚔ ${ev.victimName}`
           : `${ev.victimName} ☠`;
@@ -201,16 +281,47 @@ export class GameScene {
         break;
       }
       case 'attack': {
+<<<<<<< HEAD
         this.renderer.spawnHitFx(0, ev.x, ev.y);
         audio.play('attack');
         break;
       }
       case 'station_done': {
+=======
+        this.renderer.spawnHitFx(ev.floor, ev.x, ev.y);
+        audio.play('attack');
+        break;
+      }
+      case 'task_done': {
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
         toast(`🔧 ${ev.name} — ${ev.progress}%`);
         audio.play('repair');
         break;
       }
+<<<<<<< HEAD
       case 'match_over':
+=======
+      case 'radiation_warning':
+        toast('⚠⚠ ' + t('radiation_in') + ` ${ev.inS}s`, 'error');
+        audio.play('alarm');
+        break;
+      case 'radiation_start':
+        toast('☢ ' + t('radiation_active'), 'error');
+        break;
+      case 'radiation_damage':
+        toast('☢☢ ' + t('radiation_active'), 'error');
+        break;
+      case 'evac_open':
+        toast('🚪 ' + t('evac_open'), 'rew');
+        audio.play('alarm');
+        break;
+      case 'extract':
+        if (ev.id === this.selfId) audio.play('victory');
+        this.hud.pushKill(`🚪 ${ev.name} ✓`);
+        break;
+      case 'stairs':
+        if (ev.id === this.selfId) audio.play('click');
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
         break;
       case 'reconnect':
         this.hud.pushKill(`🔌 ${ev.name} ${t('reconnected')}`);
@@ -226,6 +337,10 @@ export class GameScene {
   }
 
   cycleEmote() {
+<<<<<<< HEAD
+=======
+    // émotes possédées depuis l'inventaire
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     if (!this.ownedEmotes.length) {
       this.ownedEmotes = (state.inventory?.items || []).filter(i => i.type === 'emote').map(i => i.id);
     }
@@ -243,6 +358,7 @@ export class GameScene {
     if (this.ended) return;
     this.ended = true;
     audio.stopAmbience();
+<<<<<<< HEAD
     this.crosshair.classList.add('hidden');
     const isWinner = msg.winners.includes(this.selfId);
     if (msg.winnerType === 'killer') audio.play(isWinner ? 'victory' : 'defeat');
@@ -253,11 +369,26 @@ export class GameScene {
       : msg.winnerType === 'repair' ? 'victory_bunker' : 'collapse_none';
     const subtitle = msg.winnerType === 'killer' ? ''
       : msg.winnerType === 'repair' ? t('repair_all_win') : t('collapse_desc');
+=======
+    const isWinner = msg.winners.includes(this.selfId);
+    if (msg.winnerType === 'survival' || msg.winnerType === 'bunker') {
+      audio.play(isWinner ? 'victory' : 'defeat');
+    } else {
+      audio.play('defeat');
+    }
+    const my = msg.results?.players?.find(p => p.id === this.selfId);
+    const titleKey = msg.winnerType === 'survival' ? 'victory_survival'
+      : msg.winnerType === 'bunker' ? 'victory_bunker' : 'draw_no_survivor';
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     const overlay = h('div', { class: 'center-overlay' },
       h('div', { class: 'overlay-card' },
         h('h2', { style: { color: isWinner ? '#7fff6a' : '#ff5d5d' } }, t(titleKey)),
         h('div', { style: { fontSize: '15px', marginBottom: '10px' } },
+<<<<<<< HEAD
           isWinner ? '🏆 ' + t('you_win') : subtitle),
+=======
+          isWinner ? '🏆 ' + t('you_win') : (msg.winnerType === 'no_survivor' ? '' : t('you_lose'))),
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
         my ? h('div', { class: 'rewards-row' },
           h('div', { class: 'reward-chip' }, `+${my.xp} ${t('rew_xp')}`),
           h('div', { class: 'reward-chip' }, `+${my.coins} 🔩`),
@@ -300,12 +431,18 @@ export class GameScene {
     if (this.destroyed) return;
     this.destroyed = true;
     this.ended = true;
+<<<<<<< HEAD
     clearInterval(this.localTick);
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.net.leaveMatch();
     this.net.off('message');
     audio.stopAmbience();
     this.controls?.destroy?.();
+<<<<<<< HEAD
     this.crosshair.remove();
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
     this.renderer?.destroy(); // retire aussi le listener resize (évite "renderer is null")
     this.renderer = null;
     this.root.remove();

@@ -5,7 +5,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { env, ROOT } from './env.js';
 import { createDb } from './db/index.js';
+<<<<<<< HEAD
 import { schemaStatements, migrateJsonColumns, migrateColumns } from './db/schema.js';
+=======
+import { schemaStatements, migrateJsonColumns } from './db/schema.js';
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 import { seed, loadGameConfig } from './db/seed.js';
 import { attachUser } from './auth.js';
 import { apiRoutes } from './routes/api.js';
@@ -24,7 +28,10 @@ async function main() {
     await db.exec(stmt);
   }
   await migrateJsonColumns(db);
+<<<<<<< HEAD
   await migrateColumns(db);
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
   await seed();
   const gameConfig = await loadGameConfig();
 

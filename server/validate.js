@@ -41,6 +41,7 @@ export function validateSettings(raw) {
   return out;
 }
 
+<<<<<<< HEAD
 /* ---------------- Maps FORMAT 2 (un étage, murs-lignes) ---------------- */
 
 const FLOOR_CHARS_OK = new Set(['m', 'c', 'g', 'x', ' ']);
@@ -160,4 +161,6 @@ export function validateMapDataV2(input) {
   };
 }
 
+=======
+>>>>>>> 2813e395a151f2426e59f202e939971cf129ee40
 export { cleanStr };
