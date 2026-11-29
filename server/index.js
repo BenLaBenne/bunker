@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { env, ROOT } from './env.js';
 import { createDb } from './db/index.js';
-<<<<<<< HEAD
+
 import { schemaStatements, migrateJsonColumns, migrateColumns } from './db/schema.js';
 =======
 import { schemaStatements, migrateJsonColumns } from './db/schema.js';
