@@ -9,8 +9,10 @@ const MODES_UI = [
   ['solo', 'SOLO', '1 contre tous'],
   ['duo', 'DUO', 'équipes de 2'],
   ['trio', 'TRIO', 'équipes de 3'],
-  ['dm', 'DM', 'mort de mort — kills'],
-  ['tdm', 'TDM', '5 contre 5, kills']
+  ['dm', 'DM', 'chaque joueur pour soi — kills'],
+  ['tdm', 'TDM', '5 contre 5, kills'],
+  ['duel', 'DUEL 1v1', '3 manches · grenades & armes'],
+  ['prophunt', 'CACHE-CACHE', 'trouve le joueur parmi les bots']
 ];
 
 export class Menu {
@@ -197,7 +199,7 @@ export class Menu {
         `Prochain fighter : <b style="color:${hex(next.color)}">${next.name}</b> — ${next.trophies} trophées requis
          <div class="bar"><i style="width:${pct.toFixed(1)}%"></i><em>${data.trophies} / ${next.trophies}</em></div>`;
     } else {
-      this.el.trProgress.innerHTML = 'Tous les fighters sont débloqués. Légende du bunker !';
+      this.el.trProgress.innerHTML = "Tous les fighters sont débloqués. Légende d'OXIDE !";
     }
     this.el.trRoad.innerHTML = data.fighters.map(f => {
       const sel = f.id === this.selectedFighter;

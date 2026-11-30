@@ -1,6 +1,9 @@
 // server/game/Bots.js — IA des bots : perception, poursuite, strafe, esquive de balles,
-// ramassage de cubes, destruction de caisses, survie de la zone. Partage les mêmes
-// entrées qu'un humain (in.mx/my/ax/ay/ad/s/g) → équité totale.
+// ramassage de cubes et de loot, destruction de caisses, survie de la zone,
+// GRENADES du duel, achèvement des joueurs À TERRE, et CACHE-CACHE :
+//  · « props » : bots qui errent paisiblement (ils se confondent avec le joueur caché) ;
+//  · chercheur (bot) : patrouille et tire sur les suspects avec ses X chances.
+// Partage les mêmes entrées qu'un humain (in.mx/my/ax/ay/ad/s/g) → équité totale.
 // Fighter-aware : portée idéale et usage de la super dépendent du fighter.
 import { CFG } from './const.js';
 import { losClear, findPath } from './map.js';
@@ -24,12 +27,21 @@ function idealRange(u) {
 
 function visibleEnemy(match, u) {
   let best = null, bd = Infinity;
+  // Priorité : achever un joueur À TERRE (sinon il se relève !)
+  for (const t of match.units) {
+    if (t === u || t.dead || !t.downed) continue;
+    if (match.M.teamSize > 1 && t.team === u.team) continue;
+    const d = Math.hypot(t.x - u.x, t.y - u.y);
+    if (d < D.aggro * 1.4 && (d < bd || !best)) { bd = d; best = t; }
+  }
+  if (best) return best;
   for (const t of match.units) {
     if (t === u || t.dead) continue;
     if (match.M.teamSize > 1 && t.team === u.team) continue;   // camarades : jamais des cibles
     const d = Math.hypot(t.x - u.x, t.y - u.y);
     if (d > D.aggro * 1.2) continue;
     if (t.inBush && d > CFG.BUSH_REVEAL_R + 40) continue;
+    if (match.inSmoke(t) && d > 150) continue;                 // caché par un fumigène
     if (u.F.attack.kind !== 'lob' && !losClear(u.x, u.y, t.x, t.y)) continue;
     if (d < bd) { bd = d; best = t; }
   }
@@ -72,11 +84,37 @@ function steer(u, tx, ty) {
   u.in.mx = (tx - u.x) / d; u.in.my = (ty - u.y) / d;
 }
 
+/** Errance générique (props du cache-cache + errance de combat). */
+function wander(match, u, dt, scan) {
+  const bt = u.bot;
+  if (!bt.wanderX || Math.hypot(bt.wanderX - u.x, bt.wanderY - u.y) < 70) {
+    const a = Math.random() * TAU, r = Math.random() * Math.max(120, match.zone.r * 0.75);
+    bt.wanderX = match.zone.x + Math.cos(a) * r;
+    bt.wanderY = match.zone.y + Math.sin(a) * r;
+  }
+  moveToward(match, u, bt.wanderX, bt.wanderY, dt);
+  if (scan !== false) scanAim(match, u);
+}
+
+/** Balaye doucement la visée en errance (vigilance). */
+function scanAim(match, u) {
+  u.in.s = 0;
+  const t = Date.now() / 1000;
+  const a = u.ang + Math.sin(t * 1.7 + u.id) * 0.9;
+  u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
+}
+
 export const Bots = {
   think(match, u, dt) {
     const bt = u.bot;
     if (!bt) return;
     if (u.dash || u.leap) return;   // pendant une super de déplacement, on subit
+
+    // ---- CACHE-CACHE : comportements dédiés ----
+    if (match.mode === 'prophunt') {
+      if (u.role === 'seeker') return this.seekerThink(match, u, dt);
+      return wander(match, u, dt);          // props (et caché bot) : errent paisiblement
+    }
 
     // --- Perception ---
     const enemy = visibleEnemy(match, u);
@@ -112,7 +150,19 @@ export const Bots = {
     // --- Combat ---
     if (enemy) { this.combat(match, u, enemy, dt); return; }
 
-    // --- Objectifs économiques : cubes puis caisses ---
+    // --- Objectifs économiques : loot (duel) puis cubes puis caisses ---
+    if (match.mode === 'duel') {
+      let loot = null, ld = Infinity;
+      for (const l of match.loot) {
+        const d = Math.hypot(l.x - u.x, l.y - u.y);
+        if (d < ld) { ld = d; loot = l; }
+      }
+      if (loot && ld < 520) {
+        moveToward(match, u, loot.x, loot.y, dt);
+        scanAim(match, u);
+        return;
+      }
+    }
     let goal = null, gd = Infinity;
     for (const c of match.cubes) {
       const d = Math.hypot(c.x - u.x, c.y - u.y);
@@ -136,21 +186,40 @@ export const Bots = {
     }
 
     // --- Errance dans la zone sûre ---
-    if (!bt.wanderX || Math.hypot(bt.wanderX - u.x, bt.wanderY - u.y) < 70) {
-      const a = Math.random() * TAU, r = Math.random() * Math.max(120, z.r * 0.75);
-      bt.wanderX = z.x + Math.cos(a) * r;
-      bt.wanderY = z.y + Math.sin(a) * r;
-    }
-    moveToward(match, u, bt.wanderX, bt.wanderY, dt);
+    wander(match, u, dt, false);
     this.scanAim(match, u);
   },
 
-  /** Balaye doucement la visée en errance (vigilance). */
+  /** CACHE-CACHE — le chercheur (bot) patrouille et tire sur les suspects. */
+  seekerThink(match, u, dt) {
+    const bt = u.bot;
+    // Choix d'une cible suspecte : n'importe quelle unité visible (props + caché)
+    let suspect = null, sd = Infinity;
+    for (const t of match.units) {
+      if (t === u || t.dead || t.downed) continue;
+      const d = Math.hypot(t.x - u.x, t.y - u.y);
+      if (d > D.aggro) continue;
+      if (t.inBush && d > CFG.BUSH_REVEAL_R + 60) continue;
+      if (!losClear(u.x, u.y, t.x, t.y)) continue;
+      // Un suspect qui BOUGE est plus intéressant qu'un prop immobile
+      const score = d - (t.moved ? 220 : 0);
+      if (score < sd) { sd = score; suspect = t; }
+    }
+    if (suspect) {
+      this.combat(match, u, suspect, dt);
+      // Le chercheur dose ses tirs : il ne gaspille pas tout d'un coup
+      bt.reactT -= dt;
+      if (bt.reactT <= 0 && u.shots > 0 && Math.random() < 0.25) {
+        u.in.s = 1;
+        bt.reactT = 0.9 + Math.random() * 1.2;
+      }
+      return;
+    }
+    wander(match, u, dt);
+  },
+
   scanAim(match, u) {
-    u.in.s = 0;
-    const t = Date.now() / 1000;
-    const a = u.ang + Math.sin(t * 1.7 + u.id) * 0.9;
-    u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
+    scanAim(match, u);
   },
 
   combat(match, u, enemy, dt) {
@@ -159,17 +228,19 @@ export const Bots = {
     const dx = enemy.x - u.x, dy = enemy.y - u.y;
     const d = Math.hypot(dx, dy) || 1;
 
-    // Positionnement : portée idéale du fighter
-    bt.strafeT -= dt;
-    if (bt.strafeT <= 0) { bt.strafe = Math.random() < 0.5 ? 1 : -1; bt.strafeT = 0.9 + Math.random() * 1.1; }
-    let mx = 0, my = 0;
-    const ideal = idealRange(u);
-    if (d > ideal + 60) { mx += dx / d; my += dy / d; }
-    else if (d < ideal - 90) { mx -= dx / d; my -= dy / d; }
-    mx += -dy / d * bt.strafe * 0.9;
-    my += dx / d * bt.strafe * 0.9;
-    const ml = Math.hypot(mx, my) || 1;
-    u.in.mx = mx / ml; u.in.my = my / ml;
+    // Positionnement : portée idéale du fighter (impossible sans jambes)
+    if (u.legs > 0) {
+      bt.strafeT -= dt;
+      if (bt.strafeT <= 0) { bt.strafe = Math.random() < 0.5 ? 1 : -1; bt.strafeT = 0.9 + Math.random() * 1.1; }
+      let mx = 0, my = 0;
+      const ideal = idealRange(u);
+      if (d > ideal + 60) { mx += dx / d; my += dy / d; }
+      else if (d < ideal - 90) { mx -= dx / d; my -= dy / d; }
+      mx += -dy / d * bt.strafe * 0.9;
+      my += dx / d * bt.strafe * 0.9;
+      const ml = Math.hypot(mx, my) || 1;
+      u.in.mx = mx / ml; u.in.my = my / ml;
+    } else { u.in.mx = 0; u.in.my = 0; }
 
     // Visée avec erreur (croissante avec la distance) + anticipation
     bt.reactT -= dt;
@@ -182,9 +253,18 @@ export const Bots = {
     u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
     // Distance normalisée pour les lancers de grenades / le saut
     u.in.ad = Math.max(0.25, Math.min(1, d / A.range));
-    const enemyVisible = !enemy.inBush || d < CFG.BUSH_REVEAL_R;
+    const enemyVisible = (!enemy.inBush || d < CFG.BUSH_REVEAL_R) &&
+      !(match.inSmoke(enemy) && d > 150);
     u.in.s = (bt.reactT <= 0 && enemyVisible && d < Math.max(D.aggro, A.range) &&
       (A.kind === 'lob' || losClear(u.x, u.y, enemy.x, enemy.y))) ? 1 : 0;
+
+    // Grenades (duel) : usage opportuniste à moyenne portée
+    if (match.mode === 'duel' && d < 480 && d > 140) {
+      const total = u.gren.smoke + u.gren.flash + u.gren.glue + u.gren.fire;
+      if (total > 0 && Math.random() < 0.02) {
+        match.throwGrenade(u, a, Math.max(0.25, Math.min(1, d / CFG.GRENADE.range)));
+      }
+    }
 
     // Super à bon escient selon le fighter
     if (u.chg >= 1) this.trySuper(match, u, enemy, d);

@@ -3,7 +3,7 @@
 # 0 marqueur de conflit → node --check complet → npm install → boot → endpoints.
 set -e
 cd "$(dirname "$0")/.."
-ZIP="${1:-/home/z/my-project/download/bunker.zip}"
+ZIP="${1:-/home/z/my-project/download/oxide.zip}"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 

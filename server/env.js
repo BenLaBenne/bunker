@@ -34,7 +34,7 @@ export const env = {
   DB_USER: process.env.DB_USER || '',
   DB_PASSWORD: process.env.DB_PASSWORD || '',
   DB_SSL: String(process.env.DB_SSL || 'false') === 'true',
-  SESSION_SECRET: process.env.SESSION_SECRET || 'bunker-dev-secret-please-change',
+  SESSION_SECRET: process.env.SESSION_SECRET || 'oxide-dev-secret-please-change',
   SESSION_DAYS: parseInt(process.env.SESSION_DAYS || '30', 10),
   ADMIN_USERNAME: process.env.ADMIN_USERNAME || '',
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || ''

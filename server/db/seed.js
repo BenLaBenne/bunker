@@ -75,7 +75,7 @@ export async function seed() {
     if (Number(newsRows[0].c) === 0) {
       await db.query(
         'INSERT INTO news (title, body, author, created_at) VALUES (?,?,?,?)',
-        ['Bienvenue dans le bunker !',
+        ['Bienvenue dans OXIDE !',
          'Nouvelle saison : 5 modes de jeu (survie solo, duo, trio, DM, TDM), boutique avec skins personnalisables, emotes, tags au sol, news et système d\u2019amis. Bonnes parties !',
          'admin', nowIso()]);
       console.log('[seed] news de bienvenue créée');

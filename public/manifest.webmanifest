@@ -1,7 +1,7 @@
 {
-  "name": "BUNKER — Survival showdown",
-  "short_name": "BUNKER",
-  "description": "Showdown survival 2D façon BrawlStars : 10 combattants, zone de radium, cubes de puissance. PC et mobile.",
+  "name": "OXIDE — Survival showdown",
+  "short_name": "OXIDE",
+  "description": "OXIDE : showdown survival 2D façon BrawlStars — 7 modes, membres à perdre, grenades, zone de radium. PC et mobile.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

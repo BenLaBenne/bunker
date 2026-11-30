@@ -1,9 +1,11 @@
 // src/game/GameScene.js — Scène de match côté client : réception des snapshots
-// (FILTRÉS PAR VISION côté serveur — buissons façon BrawlStars), prédiction
-// locale du déplacement, interpolation des autres joueurs, extrapolation des
-// balles, joysticks BrawlStars, visée intuitive, spectateur avec changement de
-// joueur observé, MODES (survie / DM / TDM : scores + réapparition), emotes
-// et tags au sol.
+// (FILTRÉS PAR VISION côté serveur — buissons + fumigènes), prédiction locale
+// du déplacement, interpolation des autres joueurs, extrapolation des balles,
+// joysticks BrawlStars, visée intuitive, spectateur avec changement de joueur
+// observé, MODES (survie / DM / TDM / DUEL en manches / CACHE-CACHE),
+// MEMBRES (bras/jambes : vitesse et portée côté client), À TERRE (survis 5 s),
+// GRENADES (bouton dédié + barre de sélection), LOOT, fumigènes & feux,
+// emotes et tags au sol.
 import { moveCircle, losClear, setCollisionMap, setCrates, rayWall } from './physics.js';
 import { sfx } from '../audio.js';
 
@@ -13,7 +15,11 @@ const AIM_SNAP = 0.26;   // cône d'assistance unifié (affiché = tiré)
 
 // Bits de flags du snapshot (miroir de Match.FL)
 const FL_BUSH = 1, FL_READY = 4, FL_POISON = 16, FL_LEAP = 32, FL_DASH = 64,
-      FL_BURN = 128, FL_SLOW = 256, FL_STUN = 512;
+      FL_BURN = 128, FL_SLOW = 256, FL_STUN = 512,
+      FL_DOWNED = 1024, FL_BLIND = 2048, FL_DISG = 4096;
+
+const GREN_NAMES = { smoke: 'FUMIGÈNES', flash: 'FLASH', glue: 'GLUE', fire: 'FEU' };
+const GUN_NAMES = ['', 'MITRAILLETTE', 'CANON LOURD', 'FUSIL LONG'];
 
 export class GameScene {
   constructor(app, renderer, fx, hud, controls, net, settings = {}) {
@@ -26,6 +32,8 @@ export class GameScene {
     this.settings = settings;
     this.active = false;
     this.dead = false;
+    this.downed = false;
+    this.selfArms = 2; this.selfLegs = 2;
     this.spectateId = null;
     this.inputTimer = null;
     this.aimShowT = 0;
@@ -33,8 +41,12 @@ export class GameScene {
     this.leapAnims = new Map();     // id → {x0,y0,x1,y1,t,d}
     this._firePulse = null;
     this._superPulse = null;
+    this._grenPulse = null;
     this._autoAd = 0.55;
     this._mx = 0; this._my = 0;
+    this.blindT = 0;
+    this.myGren = { smoke: 0, flash: 0, glue: 0, fire: 0 };
+    this.myGrenSel = 'smoke';
 
     net.onMsg('st', (m) => this.onSnapshot(m));
     net.onMsg('end', (m) => this.onEnd(m));
@@ -53,6 +65,7 @@ export class GameScene {
     this.cfg = msg.cfg;
     this.roster = msg.roster;
     this.youId = msg.you.id;
+    this.role = msg.you.role || '';             // cache-cache : seeker / hider / prop
     this.modeInfo = msg.mode || { key: 'solo', label: 'SURVIE SOLO', teamSize: 1,
       respawn: false, killTarget: 0, timeS: 210 };
     this.nameOf = new Map(msg.roster.map(r => [r.id, r.uname]));
@@ -86,6 +99,8 @@ export class GameScene {
     this.meta = new Map();          // id → {x,y,vx,vy,...} dernière connue
     this.lastAimTarget = null;
     this.dead = false;
+    this.downed = false;
+    this.selfArms = 2; this.selfLegs = 2;
     this.spectateId = null;
     this.active = true;
     this.matchT = 0;
@@ -93,26 +108,49 @@ export class GameScene {
     this.leapAnims.clear();
     this._firePulse = null;
     this._superPulse = null;
+    this._grenPulse = null;
     this._specBannerDone = false;
+    this.blindT = 0;
+    this._gunIdx = 0;
+    this.myGren = { smoke: 0, flash: 0, glue: 0, fire: 0 };
+    this.myGrenSel = 'smoke';
 
     this.hud.hideEnd();
     this.hud.spectate(null);
     this.hud.setMode(this.modeInfo);
+    this.hud.setRole(this.role);
     this.hud.show();
     this.hud.setControlsMode(this.controls.mode);
     const touch = this.controls.isTouch;
     this.hud.setMobile(touch);
     if (!touch) {
       this.hud.setHint(this.controls.mode === 'mouse'
-        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · 1-4 = EMOTE · T = TAG'
-        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · T = TAG');
+        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · F = GRENADE · C = changer · 1-4 = EMOTE · T = TAG'
+        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · F = grenade · T = TAG');
     } else this.hud.setHint('');
     this.hud.setFighter(this.myF);
-    this.hud.banner(this.modeInfo.label, this.myF.name + ' — ' + (this.myF.role || ''), 2200);
+    this.hud.banner(this.modeInfo.label, this.bannerSub(), 2600);
+    if (this.role === 'seeker') {
+      setTimeout(() => this.active && this.hud.banner(
+        `TROUVE LE JOUEUR CACHÉ (${this.modeInfo.shots || 8} tirs)`,
+        'Les autres bots te ressemblent… H = transformation', 3400), 2700);
+    } else if (this.role === 'hider') {
+      setTimeout(() => this.active && this.hud.banner(
+        'CACHE-TOI PARMI LES BOTS !',
+        'Ne te fais pas repérer jusqu\u2019à la fin du chrono', 3400), 2700);
+    }
 
     clearInterval(this.inputTimer);
     this.inputTimer = setInterval(() => this.sendInput(), 50);
     this.sendInput();
+  }
+
+  /** Sous-titre du bandeau d'entrée selon le mode. */
+  bannerSub() {
+    if (this.modeInfo.key === 'duel') return 'Premier à 2 manches — loot : grenades & armes';
+    if (this.modeInfo.key === 'prophunt') return this.role === 'seeker'
+      ? 'Un joueur se cache parmi les bots' : 'Survins jusqu\u2019à la fin !';
+    return this.myF.name + ' — ' + (this.myF.role || '');
   }
 
   stop() {
@@ -151,6 +189,8 @@ export class GameScene {
       m.flags = row[6]; m.cubes = row[7]; m.chg = row[8] / 100;
       m.ammo = row[9]; m.cd = row[10] / 100; m.ammoT = row[11] / 100;
       m.kills = row[12] || 0; m.team = row[13] || 0;
+      m.limbs = row[14] !== undefined ? row[14] : 10;    // arms*4 + legs
+      m.gun = row[15] || 0;
       this.meta.set(row[0], m);
     }
 
@@ -166,25 +206,49 @@ export class GameScene {
     this.rend.syncCrates(s.cr);
     this.rend.syncCubes(s.cb);
     this.rend.updateZone(s.z);
+    this.rend.syncLoot(s.lw || []);
+    this.rend.syncSmoke(s.sm || []);
+    this.rend.syncFire(s.fr || []);
 
     const me = s.p.find(r => r[0] === this.youId);
     if (me) {
       this.serverSelf = { x: me[1], y: me[2] };
       this.self.kills = me[12] || 0;
+      const lb = me[14] !== undefined ? me[14] : 10;
+      this.selfArms = Math.floor(lb / 4); this.selfLegs = lb % 4;
+      this.downed = !!(me[6] & FL_DOWNED);
     }
 
     // HUD — le serveur filtre les unités cachées : le compte VIVANTS vient du header
     this.hud.setAlive(s.al !== undefined ? s.al : s.p.length);
     if (s.ta !== undefined) this.hud.setTeamsAlive(s.ta);
     if (s.sc) this.hud.setScore(s.sc, this.modeInfo.key);
-    // Réapparition (DM / TDM)
-    if (s.rs !== undefined) this.hud.respawn(s.rs);
+    if (this.modeInfo.key === 'duel' && s.rn) this.hud.setRound(s.rn);
+    if (this.modeInfo.key === 'duel' && s.gr) {
+      const SEL = ['', 'smoke', 'flash', 'glue', 'fire'];
+      this.myGrenSel = SEL[s.gr[0]] || 'smoke';
+      this.myGren = { smoke: s.gr[1] || 0, flash: s.gr[2] || 0, glue: s.gr[3] || 0, fire: s.gr[4] || 0 };
+      this.hud.setGrenades(s.gr);
+    }
+    if (this.modeInfo.key === 'duel') {
+      if (s.gw) { this.hud.setWeapon(s.gw[0], s.gw[1]); this._gunIdx = s.gw[0]; }
+      else { this.hud.setWeapon(0, 0); this._gunIdx = 0; }
+    }
+    if (this.modeInfo.key === 'prophunt' && this.role === 'seeker') {
+      this.hud.setShots(s.sh !== undefined ? s.sh : (this.modeInfo.shots || 8), s.dc || 0);
+    }
+    // Réapparition (DM / TDM) / À TERRE (showdown)
+    if (s.rs !== undefined) this.hud.respawn(s.rs, false);
+    else if (s.dw !== undefined) this.hud.respawn(s.dw, true);
     else this.hud.respawn(null);
-    if (this.matchT < (this.cfg.zoneStartS || 0) && this.modeInfo.killTarget === 0) {
-      const left = Math.ceil(this.cfg.zoneStartS - this.matchT);
-      this.hud.setZone(String(left) + 's', left <= 10);
-    } else if (this.modeInfo.killTarget === 0) {
-      this.hud.setZone('FERMETURE', true);
+    // Aveuglement (grenade flash)
+    if (s.bl !== undefined) this.blindT = s.bl;
+    // Zone : uniquement les modes avec radium
+    if ((this.cfg.zoneStartS || 0) > 0 && this.modeInfo.killTarget === 0) {
+      if (this.matchT < this.cfg.zoneStartS) {
+        const left = Math.ceil(this.cfg.zoneStartS - this.matchT);
+        this.hud.setZone(String(left) + 's', left <= 10);
+      } else this.hud.setZone('FERMETURE', true);
     }
   }
 
@@ -195,7 +259,7 @@ export class GameScene {
           const mine = e.id === this.youId;
           if (mine || Math.hypot(e.x - this.self.px, e.y - this.self.py) < 1100) {
             this.fx.onShot(e.x, e.y, e.a, mine);
-            if (mine) sfx.play('shoot');
+            if (mine) sfx.play(e.k === 'gren' ? 'cube' : 'shoot');
           }
           break;
         }
@@ -242,6 +306,9 @@ export class GameScene {
             sfx.play('hurt');
             if (this.modeInfo.respawn) {
               this.hud.banner('ÉLIMINÉ', 'Réapparition…', 1600);
+            } else if (this.modeInfo.key === 'duel') {
+              this.hud.banner('MANCHE PERDUE', 'La suivante décide de tout', 2400);
+              this.spectateId = null;
             } else {
               const rank = this.teamRankOf(this.youId);
               this.hud.banner('ÉLIMINÉ', `Rang #${rank} — ◀ ▶ pour changer de joueur`, 2600);
@@ -253,6 +320,40 @@ export class GameScene {
             this.hud.banner('ÉLIMINATION !', vName, 1300);
             this.fx.shake(6);
             this.vibrate([30, 40, 30]);
+          }
+          break;
+        }
+        case 'down': {
+          if (e.id === this.youId) {
+            this.hud.banner('À TERRE !', 'Survis 5 s sans être touché…', 2400);
+            this.vibrate([60, 60, 60, 60, 120]);
+            sfx.play('hurt');
+          } else {
+            this.fx.ring(e.x, e.y, 90, 0x3d8bff, 0.5);
+          }
+          break;
+        }
+        case 'revive': {
+          if (e.id === this.youId) {
+            this.dead = false;
+            this.hud.banner('RELEVÉ !', 'Repars au combat — profite de la protection', 2200);
+            sfx.play('win');
+          } else this.fx.ring(e.x, e.y, 80, 0x5ede6b, 0.45);
+          break;
+        }
+        case 'limb': {
+          if (e.p === this.youId) {
+            if (e.k === 'arm') {
+              const noArms = e.a === 0;
+              this.hud.banner(noArms ? 'PLUS DE BRAS !' : 'BRAS PERDU !',
+                noArms ? 'Attaque au corps à corps uniquement' : 'Attaque plus lente et moins loin', 2600);
+            } else {
+              const noLegs = e.g === 0;
+              this.hud.banner(noLegs ? 'PLUS DE JAMBES !' : 'JAMBE PERDUE !',
+                noLegs ? 'Tu ne peux plus bouger !' : 'Déplacement ralenti', 2600);
+            }
+            this.vibrate([50, 40, 50]);
+            sfx.play('hurt');
           }
           break;
         }
@@ -271,6 +372,55 @@ export class GameScene {
           if (e.p === this.youId) this.hud.banner('+1 CUBE', 'PV et dégâts augmentés', 900);
           break;
         }
+        case 'loot': {
+          if (e.p === this.youId) {
+            const isGren = String(e.k || '').startsWith('g_');
+            const t = String(e.k || '').slice(2);
+            this.hud.banner(isGren ? '+ GRENADES ' + (GREN_NAMES[t] || t) : '+ ARME : ' + (GUN_NAMES[t] || t),
+              isGren ? 'F = lancer · C = changer de type' : 'Bonus temporaire', 1800);
+            sfx.play('cube');
+          }
+          this.fx.ring(e.x, e.y, 60, 0xffd23e, 0.3);
+          break;
+        }
+        case 'round': {
+          const won = e.w === this.youId;
+          const tie = !e.w;
+          if (this.modeInfo.key === 'duel') {
+            this.hud.banner(
+              tie ? 'ÉGALITÉ !' : (won ? 'MANCHE GAGNÉE !' : 'MANCHE PERDUE'),
+              `Score : ${e.s ? e.s[0] : 0} – ${e.s ? e.s[1] : 0} · Manche ${Math.min(3, (e.n || 1) + 1)}/3`, 2400);
+            sfx.play(won ? 'win' : 'lose');
+          }
+          break;
+        }
+        case 'roundgo': {
+          if (this.modeInfo.key === 'duel') {
+            this.dead = false;
+            this.downed = false;
+            this.hud.banner('MANCHE ' + e.n, 'Que le duel continue !', 1800);
+          }
+          break;
+        }
+        case 'phwin': {
+          const seekerWon = e.side === 'seeker';
+          if (this.role === 'seeker') {
+            this.hud.banner(seekerWon ? 'TROUVÉ !' : 'RATÉ…',
+              seekerWon ? 'Tu as démasqué le joueur caché' : 'Le joueur caché s\u2019est échappé', 3000);
+          } else if (this.role === 'hider') {
+            this.hud.banner(seekerWon ? 'REPÉRÉ !' : 'INVISIBLE !',
+              seekerWon ? 'Le chercheur t\u2019a trouvé…' : 'Tu t\u2019es parfaitement caché', 3000);
+          }
+          sfx.play(seekerWon === (this.role === 'seeker') ? 'win' : 'lose');
+          break;
+        }
+        case 'disg': {
+          if (this.role !== 'seeker') {
+            const m = this.meta.get(e.id);
+            if (m) this.fx.ring(m.x, m.y, 70, e.on ? 0x8f9bff : 0xffffff, 0.4);
+          }
+          break;
+        }
         case 'crate': this.fx.onCrate(e.x, e.y); break;
         case 'super': {
           if (e.id === this.youId) sfx.play('super');
@@ -280,9 +430,13 @@ export class GameScene {
         case 'boom': {
           const d = Math.hypot(e.x - this.self.px, e.y - this.self.py);
           this.fx.onBoom(e.x, e.y, e.r);
+          if (e.gren) this.fx.burst(e.x, e.y, 10, e.gren === 4 ? 0xff7a3c : e.gren === 2 ? 0xffffff : 0x9df2ec, 220, 7, 0.35);
           if (d < 700) this.fx.shake(Math.max(4, 16 - d / 60));
           break;
         }
+        case 'smoke': this.fx.ring(e.x, e.y, e.r, 0x5c6679, 0.6); break;
+        case 'fire': this.fx.ring(e.x, e.y, e.r, 0xff7a3c, 0.5); break;
+        case 'glue': this.fx.ring(e.x, e.y, e.r, 0x3adcd4, 0.45); break;
         case 'wall': {
           if (Math.hypot(e.x - this.self.px, e.y - this.self.py) < 800) {
             this.fx.burst(e.x, e.y, 3, 0x9aa3b2, 130, 5, 0.22);
@@ -302,7 +456,7 @@ export class GameScene {
     if (this._dmgAgg && this._dmgAgg.size) {
       for (const [v, { x, y, d, p, burn }] of this._dmgAgg) {
         const mineVictim = v === this.youId;
-        this.fx.dmg(x, y, d, burn ? 0xff9d5e : p ? 0x8bff6a : mineVictim ? 0xff6a6a : 0xffd23e, d >= 900);
+        if (d > 0) this.fx.dmg(x, y, d, burn ? 0xff9d5e : p ? 0x8bff6a : mineVictim ? 0xff6a6a : 0xffd23e, d >= 900);
         this.fx.onHit(x, y, mineVictim);
       }
       this._dmgAgg.clear();
@@ -313,11 +467,7 @@ export class GameScene {
   teamRankOf(id) {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return 1;
-    const myTeam = this.teamOf.get(id);
-    const teams = new Set();
-    for (const row of s.p) teams.add(this.teamOf.get(row[0]));
-    if (!s.ta || !this.modeInfo.respawn) return (s.ta !== undefined ? s.ta : s.p.length) || 1;
-    return s.ta + 1;
+    return (s.ta !== undefined ? s.ta : s.p.length) || 1;
   }
 
   aliveCount() {
@@ -376,14 +526,24 @@ export class GameScene {
     if (this.spectateId) this.net.send({ t: 'spec', id: this.spectateId });
   }
 
-  // ---------- Emotes & tags ----------
+  // ---------- Emotes & tags & grenades & transformation ----------
   sendEmote(i) {
-    if (!this.active) return;
+    if (!this.active || this.dead || this.downed) return;
     this.net.send({ t: 'emote', i });
   }
   sendTag() {
-    if (!this.active || this.dead) return;
+    if (!this.active || this.dead || this.downed) return;
     this.net.send({ t: 'tag' });
+  }
+  sendGrenSel(k) {
+    if (!this.active) return;
+    this.myGrenSel = k;
+    this.net.grenadeSel(k);
+  }
+  sendDisguise() {
+    if (!this.active || this.dead || this.downed) return;
+    if (this.role !== 'seeker') return;
+    this.net.disguise();
   }
 
   onEnd(m) {
@@ -396,7 +556,9 @@ export class GameScene {
     sfx.play(win ? 'win' : 'lose');
     this.hud.spectate(null);
     this.endUnlocked = (m.you && m.you.unlocked) || null;
-    setTimeout(() => this.hud.showEnd(m.results, m.you.id, m.you.gains, m.you.trophies), win ? 600 : 400);
+    const extra = this.modeInfo.key === 'duel' && m.results && m.results.rounds
+      ? `Manches ${m.results.rounds[0]}–${m.results.rounds[1]}` : '';
+    setTimeout(() => this.hud.showEnd(m.results, m.you.id, m.you.gains, m.you.trophies, extra), win ? 600 : 400);
   }
 
   // ---------- Boucle ----------
@@ -416,15 +578,26 @@ export class GameScene {
       if (a.t >= a.d) this.leapAnims.delete(id);
     }
 
-    // ---- Pulses de tir / super (BrawlStars : tap ou relâchement de drag) ----
+    // ---- Aveuglement : décroissance locale + voile blanc ----
+    this.blindT = Math.max(0, this.blindT - dt);
+    this.hud.setFlash(Math.min(1, this.blindT / 0.8));
+
+    // ---- Chrono du joueur caché (cache-cache) ----
+    if (this.modeInfo.key === 'prophunt' && this.role === 'hider') {
+      this.hud.setSurvive(Math.max(0, this.modeInfo.timeS - this.matchT));
+    }
+
+    // ---- Pulses de tir / super / grenade (BrawlStars : tap ou relâchement) ----
     this.consumePulses(c);
 
     // ---- Visée + assistance ----
     let aim = this.self.ang;
     this.lastAimTarget = null;
     let aimingSuper = false;
-    if (this.dead) {
-      // spectateur : pas de visée
+    if (this.dead || this.downed) {
+      // spectateur / à terre : pas de visée
+    } else if (c.aiming === 'gren') {
+      aim = c.aimAng;                          // visée de grenade (bouton GRENADE)
     } else if (c.mode === 'mouse') {
       aim = c.aimAng;
       const t = this.coneAssist(aim, AIM_SNAP);
@@ -444,15 +617,16 @@ export class GameScene {
     } else if (c.move.x || c.move.y) {
       aim = Math.atan2(c.move.y, c.move.x);   // par défaut : face à la direction
     }
-    this.self.ang = aim;
+    if (!this.dead && !this.downed) this.self.ang = aim;
 
     // ---- Prédiction locale du déplacement ----
     const meRow = s.p.find(r => r[0] === this.youId);
     const selfLeaping = this.leapAnims.has(this.youId);
     const selfDashing = meRow && (meRow[6] & FL_DASH);
     const selfStunned = meRow && (meRow[6] & FL_STUN);
-    if (!this.dead && !selfLeaping && !selfDashing && !selfStunned) {
-      const sp = (this.myF.speed || this.cfg.speed || 220) * dt;
+    if (!this.dead && !this.downed && !selfLeaping && !selfDashing && !selfStunned) {
+      const legMult = this.selfLegs === 0 ? 0 : this.selfLegs === 1 ? 0.72 : 1;
+      const sp = (this.myF.speed || this.cfg.speed || 220) * legMult * dt;
       const [nx, ny] = moveCircle(this.self.x, this.self.y, c.move.x * sp, c.move.y * sp, 24);
       this.self.x = nx; this.self.y = ny;
       // correction douce vers la position serveur
@@ -465,8 +639,8 @@ export class GameScene {
       }
       this.self.px = this.self.x; this.self.py = this.self.y;
     } else if (meRow) {
-      // étourdi / saut / dash : suit la position serveur
-      if (selfStunned && !selfLeaping) {
+      // à terre / étourdi / saut / dash : suit la position serveur
+      if ((selfStunned || this.downed) && !selfLeaping) {
         this.self.x = meRow[1]; this.self.y = meRow[2];
         this.self.px = this.self.x; this.self.py = this.self.y;
       }
@@ -478,10 +652,10 @@ export class GameScene {
 
     // ---- Balles (extrapolation exacte à vitesse constante) ----
     const now = performance.now();
-    const bl = s.b.map(([id, x, y, ang, kind, spd]) => {
+    const bl = s.b.map(([id, x, y, ang, kind, spd, g]) => {
       const speed = spd || this.bulletSpeedFallback();
       const tAhead = Math.min(0.25, (now - s.recv) / 1000);
-      return { id, x: x + Math.cos(ang) * speed * tAhead, y: y + Math.sin(ang) * speed * tAhead, ang, kind };
+      return { id, x: x + Math.cos(ang) * speed * tAhead, y: y + Math.sin(ang) * speed * tAhead, ang, kind, g: g || 0 };
     });
     this.rend.updateBullets(bl, dt);
 
@@ -509,21 +683,42 @@ export class GameScene {
     this.hud.setSelf(this.self.hp, this.self.mhp, this.self.ammo, this.self.ammoT,
       this.myF.reload || 1.5, this.self.cubes, this.self.chg, this.myF.ammo || 3);
     this.hud.setKills(this.self.kills);
+    this.hud.setLimbs(this.selfArms, this.selfLegs);
     this.hud.joystick(c.moveJoyState());
     this.hud.aimKnob('attack', c.btnJoyState('attack'));
     this.hud.aimKnob('super', c.btnJoyState('super'));
+    this.hud.aimKnob('gren', c.btnJoyState('gren'));
 
-    if (this.dead && !this.endShown && !this._specBannerDone && !this.modeInfo.respawn) {
+    if (this.dead && !this.endShown && !this._specBannerDone && !this.modeInfo.respawn &&
+        this.modeInfo.key !== 'duel') {
       this._specBannerDone = true;
       this.hud.spectate(this.nameOf.get(this.spectateId));
     }
   }
 
-  /** Consomme les pulses TIR / SUPER des joysticks façon BrawlStars. */
+  /** Consomme les pulses TIR / SUPER / GRENADE des joysticks façon BrawlStars. */
   consumePulses(c) {
     for (const p of c.takePulses()) {
-      if (this.dead) break;
+      if (this.dead || this.downed) break;
       const A = this.myF.attack, S = this.myF.super;
+      if (p.kind === 'gren') {
+        // Lancer de grenade : tap = auto-visé, glisser = viser la distance
+        if (this.modeInfo.key !== 'duel') continue;
+        const total = this.myGren.smoke + this.myGren.flash + this.myGren.glue + this.myGren.fire;
+        if (total <= 0) continue;
+        const GR = this.cfg.grenRange || 520;
+        let ang = p.ang, ad = p.dist;
+        if (ang === null) {
+          const t = this.autoTarget();
+          if (t) {
+            ang = t.aim;
+            ad = clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / GR);
+          } else ang = this.self.ang;
+        }
+        this._grenPulse = { ang, ad: clamp01(ad ?? 0.55) };
+        this.aimShowT = 0.3;
+        continue;
+      }
       if (p.kind === 'attack') {
         let ang = p.ang, ad = p.dist;
         if (ang === null) {
@@ -531,7 +726,7 @@ export class GameScene {
           if (t) {
             ang = t.aim;
             this.lastAimTarget = t;
-            ad = A.kind === 'lob' ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / A.range) : ad;
+            ad = A.kind === 'lob' ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / this.attackRange()) : ad;
           } else ang = this.self.ang;
         } else {
           const t = this.coneAssist(ang, AIM_SNAP);
@@ -560,35 +755,51 @@ export class GameScene {
     }
   }
 
+  /** Portée d'attaque EFFECTIVE : modifiée par les bras restants (membres). */
+  attackRange() {
+    const armRng = 1 - 0.15 * (2 - this.selfArms);
+    return (this.myF.attack.range || 600) * armRng;
+  }
+
   /** Forme de l'indicateur selon le fighter + l'état (attaque ou super). */
   aimOpts(superMode, dist) {
     const F = this.myF;
     const W = superMode ? F.super : F.attack;
     const kind = W.kind || 'single';
+    const armRng = 1 - 0.15 * (2 - this.selfArms);
+    const gunIdx = this._gunIdx || 0;
+    const gunRng = gunIdx === 3 && !superMode ? 1.35 : 1;
     switch (kind) {
       case 'lob':
-        return { shape: 'circle', spread: 0, range: W.range, dist, radius: W.radius || 95 };
+        return { shape: 'circle', spread: 0, range: W.range * armRng, dist, radius: (W.radius || 95) * armRng };
       case 'melee':
-        return { shape: 'arc', spread: (W.arc || 1.3) / 2, range: W.radius || 155, dist: 1 };
+        return { shape: 'arc', spread: (W.arc || 1.3) / 2, range: (W.radius || 155) * armRng, dist: 1 };
       case 'shotgun':
       case 'darts':
-        return { shape: 'cone', spread: (W.spread || 0.2) * 1.35, range: W.range, dist };
+        return { shape: 'cone', spread: (W.spread || 0.2) * 1.35, range: W.range * armRng * gunRng, dist };
       case 'rail':
         return { shape: 'line', spread: 0.015, range: W.range, dist: 1 };
       default:
-        return { shape: 'line', spread: Math.max(0.02, (W.spread || 0.05) * 1.6), range: W.range, dist };
+        return { shape: 'line', spread: Math.max(0.02, (W.spread || 0.05) * 1.6), range: W.range * armRng * gunRng, dist };
     }
   }
 
   updateAimIndicator(c, aim, aimingSuper) {
-    const show = !this.dead && (
+    const show = !this.dead && !this.downed && (
       c.aiming || c.autoFire || (c.mode === 'mouse') || this.aimShowT > 0);
     if (!show) { this.rend.setAim(false); return; }
+    // Visée de GRENADE : cercle au point d'impact (portée fixe du lancer)
+    if (c.aiming === 'gren') {
+      const GR = this.cfg.grenRange || 520;
+      this.rend.setAim(true, this.self.px, this.self.py, aim,
+        { shape: 'circle', range: GR, dist: c.aimDist, radius: 40, superMode: false, gren: true });
+      return;
+    }
     const superMode = aimingSuper || (c.aiming === 'super');
     const opts = this.aimOpts(superMode,
       c.aiming ? c.aimDist : (this.lastAimTarget && this.myF.attack.kind === 'lob'
         ? clamp01(Math.hypot(this.lastAimTarget.x - this.self.px, this.lastAimTarget.y - this.self.py)
-            / this.myF.attack.range)
+            / this.attackRange())
         : c.autoFire ? this._autoAd : 1));
     // Visée intuitive : la ligne/traité s'arrête au PREMIER mur (comme le tir
     // réel) — sauf les grenades lobées qui passent au-dessus.
@@ -632,6 +843,8 @@ export class GameScene {
         bush: !!(row[6] & FL_BUSH), chg: row[8] / 100,
         poisoned: !!(row[6] & FL_POISON), burned: !!(row[6] & FL_BURN),
         slowed: !!(row[6] & FL_SLOW), stun: !!(row[6] & FL_STUN),
+        downed: !!(row[6] & FL_DOWNED), blind: !!(row[6] & FL_BLIND),
+        disg: !!(row[6] & FL_DISG),
         leapH, kills: row[12] || 0
       });
     }
@@ -642,7 +855,7 @@ export class GameScene {
   autoTarget() {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return null;
-    const range = (this.myF.attack.range || 600) * 1.08;
+    const range = this.attackRange() * 1.08;
     let best = null, bd = Infinity, bestAim = 0;
     for (const row of s.p) {
       const id = row[0];
@@ -670,7 +883,7 @@ export class GameScene {
   coneAssist(aim, maxDiff = 0.22) {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return null;
-    const range = (this.myF.attack.range || 600) * 1.08;
+    const range = this.attackRange() * 1.08;
     let best = null, bestDiff = maxDiff;
     for (const row of s.p) {
       const id = row[0];
@@ -695,7 +908,7 @@ export class GameScene {
   }
 
   sendInput() {
-    if (!this.active || this.dead) return;
+    if (!this.active || this.dead || this.downed) return;
     const c = this.controls;
     // 1) Super demandée : viser puis activer (2 messages, ordre garanti)
     if (this._superPulse) {
@@ -705,7 +918,14 @@ export class GameScene {
       this._superPulse = null;
       return;
     }
-    // 2) Pulse de tir (visé ou auto) : s=1 pendant ~150 ms
+    // 2) Grenade demandée : lancer vers la visée (message dédié)
+    if (this._grenPulse) {
+      const { ang, ad } = this._grenPulse;
+      this.net.grenade(Math.cos(ang), Math.sin(ang), ad);
+      this._grenPulse = null;
+      return;
+    }
+    // 3) Pulse de tir (visé ou auto) : s=1 pendant ~150 ms
     if (this._firePulse && this._firePulse.left > 0) {
       this._firePulse.left--;
       this.net.input(this._mx, this._my, Math.cos(this._firePulse.ang), Math.sin(this._firePulse.ang),
@@ -713,7 +933,7 @@ export class GameScene {
       if (this._firePulse.left <= 0) this._firePulse = null;
       return;
     }
-    // 3) Flux continu : auto-fire (maintien / Espace) ou mode souris
+    // 4) Flux continu : auto-fire (maintien / Espace) ou mode souris
     const shooting = c.autoFire || (c.mode === 'mouse' && c.mouseDown);
     if (shooting && c.mode !== 'mouse') {
       const t = this.autoTarget();
@@ -721,7 +941,7 @@ export class GameScene {
         this.self.ang = t.aim;
         this.lastAimTarget = t;
         this._autoAd = this.myF.attack.kind === 'lob'
-          ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / this.myF.attack.range)
+          ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / this.attackRange())
           : this._autoAd;
       }
     }

@@ -1,5 +1,5 @@
 // src/net.js — Client WebSocket du jeu : connexion, file d'attente (par mode),
-// entrées, emotes/tags, party.
+// entrées, grenades (duel), transformation (cache-cache), emotes/tags, party.
 export class Net {
   constructor() {
     this.ws = null;
@@ -46,6 +46,9 @@ export class Net {
   leave() { this.send({ t: 'leave' }); }
   input(mx, my, ax, ay, s, ad) { this.send({ t: 'in', mx, my, ax, ay, s: s ? 1 : 0, ad: ad || 0.55 }); }
   superReq() { this.send({ t: 'g' }); }
+  grenade(ax, ay, ad) { this.send({ t: 'n', ax, ay, ad: ad || 0.55 }); }
+  grenadeSel(k) { this.send({ t: 'gsel', k }); }
+  disguise() { this.send({ t: 'disg' }); }
   emote(i) { this.send({ t: 'emote', i }); }
   tag() { this.send({ t: 'tag' }); }
   close() { try { this.ws && this.ws.close(); } catch {} this.open = false; }

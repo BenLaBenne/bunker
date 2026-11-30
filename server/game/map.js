@@ -2,11 +2,12 @@
 // construite ici (miroir 4 quadrants) et sert de seed + de fallback. Les cartes
 // créées par l'admin (éditeur de map) sont stockées en BDD, validées par
 // finalizeMap() puis activées à chaque match (une seule partie à la fois).
+// La grande carte « Colisée » (3200 px) accueille le DUEL 1v1.
 // Fournit aussi collisions (cercle/AABB), LOS et pathfinding A* des bots.
 
 import { CFG } from './const.js';
 
-const W = CFG.WORLD;    // monde carré FIXE (2400 px) — centre/zone à 1200,1200
+const W = CFG.WORLD;    // monde par défaut (2400 px) — centre/zone à 1200,1200
 
 // ---- Construction symétrique du bunker par défaut ----
 const qWalls = [
@@ -32,8 +33,8 @@ const qBushes = [
 
 const qCrates = [[700, 2050], [340, 1500], [950, 2150]];
 
-function mirrorRect([x, y, w, h], mx, my) {
-  return [mx ? W - x - w : x, my ? W - y - h : y, w, h];
+function mirrorRect([x, y, w, h], mx, my, world = W) {
+  return [mx ? world - x - w : x, my ? world - y - h : y, w, h];
 }
 
 /** Carte par défaut (identique au bunker original) — seed BDD + fallback. */
@@ -65,8 +66,64 @@ export function buildDefaultMap() {
   return finalizeMap({ world: W, name: 'Bunker', walls, bushes, crates });
 }
 
+/**
+ * Grande carte du DUEL 1v1 — « Colisée » (3200×3200) : arène ouverte et
+ * symétrique, poteaux, couloirs, buissons, caisses et POINTS DE LOOT
+ * (grenades + armes) répartis des deux côtés pour rester équitables.
+ */
+export function buildDuelMap() {
+  const D = 3200, C = D / 2;
+  const walls = [
+    // Bordure
+    [0, 0, D, CFG.WALL_T], [0, D - CFG.WALL_T, D, CFG.WALL_T],
+    [0, 0, CFG.WALL_T, D], [D - CFG.WALL_T, 0, CFG.WALL_T, D]
+  ];
+  // Anneau central : 4 murs avec ouvertures larges (le « ring »)
+  walls.push(
+    [C - 330, C - 330, 190, 30], [C + 140, C - 330, 190, 30],
+    [C - 330, C + 300, 190, 30], [C + 140, C + 300, 190, 30],
+    [C - 330, C - 140, 30, 190], [C - 330, C + 140, 30, 190],
+    [C + 300, C - 140, 30, 190], [C + 300, C + 140, 30, 190]
+  );
+  // Quadrant bas-gauche (miroité 4×) : couloirs, L et poteaux
+  const qWalls = [
+    [560, 2260, 300, 30], [560, 2260, 30, 260],        // L de couverture
+    [1150, 2600, 30, 280],                              // couloir vertical
+    [1700, 2260, 90, 90],                               // poteau médian
+    [980, 1850, 220, 30],                               // marches vers le ring
+    [420, 1650, 30, 200]                                // écran latéral
+  ];
+  const qBushes = [
+    [600, 2500, 260, 170],     // buisson du coin
+    [1250, 2050, 170, 130],    // approche du ring
+    [700, 1900, 140, 110]
+  ];
+  const qCrates = [[880, 2380], [1450, 2650], [500, 1780]];
+  for (const w of qWalls) for (const [mx, my] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    const r = mirrorRect(w, mx, my, D);
+    if (!walls.some(v => v[0] === r[0] && v[1] === r[1])) walls.push(r);
+  }
+  const bushes = [];
+  for (const b of qBushes) for (const [mx, my] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    bushes.push(mirrorRect(b, mx, my, D));
+  }
+  const crates = [];
+  for (const [x, y] of qCrates) for (const [mx, my] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    const cx = mx ? D - x : x, cy = my ? D - y : y;
+    if (!crates.some(c => c.x === cx && c.y === cy)) crates.push({ x: cx, y: cy, cubes: 1 });
+  }
+  crates.push({ x: C, y: C, cubes: 2 });          // trésor au centre du ring
+  // Points de loot symétriques (grenades + armes) — miroités 2× (gauche/droite)
+  const lootSpots = [];
+  for (const [x, y] of [[520, 1300], [1180, 1560], [980, 2100], [620, 2760]]) {
+    lootSpots.push([x, y], [D - x, D - y]);
+  }
+  lootSpots.push([C - 520, C], [C + 520, C], [C, C - 520], [C, C + 520]);
+  return finalizeMap({ world: D, name: 'Colisée', walls, bushes, crates, lootSpots });
+}
+
 /** Spawns sur un cercle autour du centre, repoussés hors des murs/caisses. */
-function computeSpawns(walls, crates) {
+function computeSpawns(walls, crates, world, center) {
   const blocked = (x, y) => {
     for (const [wx, wy, ww, wh] of walls) {
       const cx = Math.max(wx, Math.min(x, wx + ww)), cy = Math.max(wy, Math.min(y, wy + wh));
@@ -80,7 +137,7 @@ function computeSpawns(walls, crates) {
   const spawns = [];
   for (let i = 0; i < CFG.MAX_PLAYERS; i++) {
     const a = (i / CFG.MAX_PLAYERS) * Math.PI * 2;
-    let x = 1200 + Math.cos(a) * 980, y = 1200 + Math.sin(a) * 980;
+    let x = center + Math.cos(a) * (world * 0.41), y = center + Math.sin(a) * (world * 0.41);
     for (let guard = 0; guard < 60 && blocked(x, y); guard++) {
       x -= Math.cos(a) * 12; y -= Math.sin(a) * 12;
     }
@@ -92,10 +149,13 @@ function computeSpawns(walls, crates) {
 /**
  * Validation + normalisation d'une carte (BDD admin ou défaut) :
  * murs de bordure forcés, rects bornés au monde, caisses hors des murs,
- * spawns calculés. Idempotent — renvoie {world, name, walls, bushes, crates, spawns}.
+ * spawns calculés. La taille du monde est bornée (2400 → 3600 px).
+ * Idempotent — renvoie {world, center, name, walls, bushes, crates, spawns, lootSpots}.
  */
 export function finalizeMap(raw) {
-  const world = CFG.WORLD;
+  const world = Math.max(CFG.WORLD_MIN,
+    Math.min(CFG.WORLD_MAX, Math.round((Number(raw && raw.world) || CFG.WORLD) / 50) * 50));
+  const center = world / 2;
   const name = String((raw && raw.name) || 'Bunker').slice(0, 32);
   const walls = [
     [0, 0, world, CFG.WALL_T], [0, world - CFG.WALL_T, world, CFG.WALL_T],
@@ -109,7 +169,7 @@ export function finalizeMap(raw) {
     const x = Math.max(0, Math.min(world - w0n, x0));
     const y = Math.max(0, Math.min(world - h0n, y0));
     if (walls.some(v => v[0] === x && v[1] === y && v[2] === w0n && v[3] === h0n)) continue;
-    if (walls.length >= 170) break;
+    if (walls.length >= 220) break;
     walls.push([x, y, w0n, h0n]);
   }
   const bushes = [];
@@ -121,7 +181,7 @@ export function finalizeMap(raw) {
     const x = Math.max(0, Math.min(world - w0n, x0));
     const y = Math.max(0, Math.min(world - h0n, y0));
     bushes.push([x, y, w0n, h0n]);
-    if (bushes.length >= 60) break;
+    if (bushes.length >= 80) break;
   }
   const insideWall = (x, y) => walls.some(([wx, wy, ww, wh]) =>
     x >= wx && x <= wx + ww && y >= wy && y <= wy + wh);
@@ -136,16 +196,27 @@ export function finalizeMap(raw) {
     if (crates.some(c => Math.hypot(c.x - x, c.y - y) < 44)) continue;
     const cubes = Math.max(1, Math.min(3, Math.round(Number(c0 && c0.cubes) || 1)));
     crates.push({ x, y, cubes });
-    if (crates.length >= 48) break;
+    if (crates.length >= 60) break;
   }
-  return { world, name, walls, bushes, crates, spawns: computeSpawns(walls, crates) };
+  // Points de loot (cartes duel) : bornés au monde, pas dans un mur
+  const lootSpots = [];
+  for (const s0 of (Array.isArray(raw && raw.lootSpots) ? raw.lootSpots : [])) {
+    if (!Array.isArray(s0) || s0.length < 2) continue;
+    const x = Math.max(60, Math.min(world - 60, Math.round(Number(s0[0]) || 0)));
+    const y = Math.max(60, Math.min(world - 60, Math.round(Number(s0[1]) || 0)));
+    if (insideWall(x, y)) continue;
+    lootSpots.push([x, y]);
+    if (lootSpots.length >= CFG.LOOT_MAX) break;
+  }
+  return { world, center, name, walls, bushes, crates,
+    spawns: computeSpawns(walls, crates, world, center), lootSpots };
 }
 
 /** Alias explicite pour les données brutes d'une carte admin. */
 export const normalizeMapData = finalizeMap;
 
 // ---- Carte ACTIVE (le serveur ne simule qu'une partie à la fois) ----
-let _walls = [], _bushes = [], _crates = [];
+let _walls = [], _bushes = [], _crates = [], _world = W;
 
 /** Active une carte pour le match courant. liveCrates = caisses vivantes du Match
  *  (références partagées → une caisse détruite redevient traversable). */
@@ -153,6 +224,7 @@ export function activateMap(map, liveCrates) {
   _walls = map.walls;
   _bushes = map.bushes || [];
   _crates = liveCrates || map.crates.map(c => ({ x: c.x, y: c.y, hp: 1 }));
+  _world = map.world || W;
   rebuildGrid();
 }
 
@@ -253,14 +325,16 @@ export function losClear(x0, y0, x1, y1) {
 }
 
 // ---- Pathfinding A* sur grille grossière (48 px), reconstruite par carte ----
-const CELL = 48, GN = Math.ceil(CFG.WORLD / CELL);
-let grid = new Uint8Array(GN * GN);
+const CELL = 48;
+let _GN = Math.ceil(W / CELL);
+let grid = new Uint8Array(_GN * _GN);
 
 function rebuildGrid() {
-  grid = new Uint8Array(GN * GN);
-  for (let gy = 0; gy < GN; gy++) for (let gx = 0; gx < GN; gx++) {
+  _GN = Math.ceil(_world / CELL);
+  grid = new Uint8Array(_GN * _GN);
+  for (let gy = 0; gy < _GN; gy++) for (let gx = 0; gx < _GN; gx++) {
     const cx = gx * CELL + CELL / 2, cy = gy * CELL + CELL / 2;
-    grid[gy * GN + gx] = blockedAt(cx, cy, CFG.UNIT_R + 6) ? 1 : 0;
+    grid[gy * _GN + gx] = blockedAt(cx, cy, CFG.UNIT_R + 6) ? 1 : 0;
   }
 }
 
@@ -275,7 +349,7 @@ export function findPath(x0, y0, x1, y1) {
   const open = [sg], came = new Map(), g = new Map([[sg, 0]]), f = new Map([[sg, h(sg, tg)]]);
   const inOpen = new Set([sg]);
   let guard = 0;
-  while (open.length && guard++ < 3000) {
+  while (open.length && guard++ < 4000) {
     let bi = 0;
     for (let i = 1; i < open.length; i++) if ((f.get(open[i]) || 1e9) < (f.get(open[bi]) || 1e9)) bi = i;
     const cur = open.splice(bi, 1)[0];
@@ -291,7 +365,7 @@ export function findPath(x0, y0, x1, y1) {
     const [cx, cy] = centerOf(cur);
     for (const [dx, dy, cost] of DIRS) {
       const nx = cx + dx * CELL, ny = cy + dy * CELL;
-      if (nx < 0 || ny < 0 || nx >= W || ny >= W) continue;
+      if (nx < 0 || ny < 0 || nx >= _world || ny >= _world) continue;
       const ng = cellOf(nx, ny);
       if (grid[ng]) continue;
       if (dx && dy && (grid[cellOf(cx + dx * CELL, cy)] || grid[cellOf(cx, cy + dy * CELL)])) continue; // pas de coin coupé
@@ -304,14 +378,14 @@ export function findPath(x0, y0, x1, y1) {
   }
   return [];
 }
-function cellOf(x, y) { return Math.min(GN - 1, Math.max(0, Math.floor(y / CELL))) * GN + Math.min(GN - 1, Math.max(0, Math.floor(x / CELL))); }
-function centerOf(c) { const gy = Math.floor(c / GN); return [ (c % GN) * CELL + CELL / 2, gy * CELL + CELL / 2 ]; }
+function cellOf(x, y) { return Math.min(_GN - 1, Math.max(0, Math.floor(y / CELL))) * _GN + Math.min(_GN - 1, Math.max(0, Math.floor(x / CELL))); }
+function centerOf(c) { const gy = Math.floor(c / _GN); return [ (c % _GN) * CELL + CELL / 2, gy * CELL + CELL / 2 ]; }
 function h(a, b) { const [ax, ay] = centerOf(a), [bx, by] = centerOf(b); return Math.hypot(ax - bx, ay - by); }
 function nearestFree(c) {
-  const gy = Math.floor(c / GN), gx = c % GN;
+  const gy = Math.floor(c / _GN), gx = c % _GN;
   for (let r = 1; r < 5; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
     const nx = gx + dx, ny = gy + dy;
-    if (nx >= 0 && ny >= 0 && nx < GN && ny < GN && !grid[ny * GN + nx]) return ny * GN + nx;
+    if (nx >= 0 && ny >= 0 && nx < _GN && ny < _GN && !grid[ny * _GN + nx]) return ny * _GN + nx;
   }
   return -1;
 }

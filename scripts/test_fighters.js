@@ -66,7 +66,7 @@ function drive(m, fighterId, seconds) {
   return { events, superSeen, movedFar, maxChg };
 }
 
-console.log(`\n=== BUNKER — test des ${FIGHTERS.length} fighters ===\n`);
+console.log(`\n=== OXIDE — test des ${FIGHTERS.length} fighters ===\n`);
 
 // ---- 1. Chaque fighter : attaque + super ----
 for (const F of FIGHTERS) {

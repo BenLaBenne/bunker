@@ -19,9 +19,9 @@ async function main() {
   // Seed & roster : jamais fatals — le jeu démarre toujours avec les defaults
   // (DEFAULT_FIGHTERS / carte Bunker) même si la BDD est dans un état inattendu.
   try { await seed(db); }
-  catch (err) { console.warn('[bunker] seed en échec (défauts utilisés) :', err.message); }
+  catch (err) { console.warn('[oxide] seed en échec (défauts utilisés) :', err.message); }
   try { await loadFighters(db); }
-  catch (err) { console.warn('[bunker] roster BDD illisible (defaults utilisés) :', err.message); }
+  catch (err) { console.warn('[oxide] roster BDD illisible (defaults utilisés) :', err.message); }
 
   const app = express();
   app.disable('x-powered-by');
@@ -36,13 +36,13 @@ async function main() {
   app.use(express.static(path.join(ROOT, 'public'), { maxAge: env.IS_PROD ? '1h' : 0 }));
 
   const httpServer = app.listen(env.PORT, () => {
-    console.log(`[bunker] Serveur prêt sur :${env.PORT} (${env.DB_DRIVER})`);
+    console.log(`[oxide] Serveur prêt sur :${env.PORT} (${env.DB_DRIVER})`);
   });
 
   startGameServer(httpServer);
 }
 
 main().catch(err => {
-  console.error('[bunker] Fatal au démarrage :', err);
+  console.error('[oxide] Fatal au démarrage :', err);
   process.exit(1);
 });

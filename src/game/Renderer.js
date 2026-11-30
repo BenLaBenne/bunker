@@ -21,11 +21,12 @@ export class Renderer {
       floor: new PIXI.Container(),
       tags: new PIXI.Container(),     // sprays au sol (boutique)
       zone: new PIXI.Container(),
-      ground: new PIXI.Container(),   // cubes + caisses
+      ground: new PIXI.Container(),   // cubes + caisses + loot
       walls: new PIXI.Container(),
       units: new PIXI.Container(),
       bullets: new PIXI.Container(),
       bushes: new PIXI.Container(),
+      cloud: new PIXI.Container(),    // fumigènes + feux (au-dessus des buissons)
       fx: new PIXI.Container(),
       aim: new PIXI.Container()
     };
@@ -35,13 +36,17 @@ export class Renderer {
     this.unitViews = new Map();
     this.cubeSprites = [];
     this.crateSprites = [];
+    this.lootSprites = [];
     this.bulletSprites = new Map();
     this.tagSprites = [];             // {s, t} — TTL décroissant
     this.emoteBubbles = new Map();    // unitId → {c, t, i}
     this.zoneG = new PIXI.Graphics();
     this.aimG = new PIXI.Graphics();
+    this.smokeG = new PIXI.Graphics();
+    this.fireG = new PIXI.Graphics();
     this.layers.zone.addChild(this.zoneG);
     this.layers.aim.addChild(this.aimG);
+    this.layers.cloud.addChild(this.smokeG, this.fireG);
     this.wallCount = 0;
     this.t = 0;
     this.fighterOf = () => null;
@@ -127,6 +132,9 @@ export class Renderer {
 
     for (const s of this.cubeSprites) s.destroy();
     this.cubeSprites = [];
+    this.syncLoot([]);
+    this.syncSmoke([]);
+    this.syncFire([]);
     for (const [, v] of this.unitViews) v.container.destroy();
     this.unitViews.clear();
     for (const [, s] of this.bulletSprites) s.destroy();
@@ -166,7 +174,12 @@ export class Renderer {
       // ---- SKIN (boutique) ----
       let pattern = null;
       const skin = r.skin || { k: 'none' };
-      if (skin.k === 'custom' && skin.d && Array.isArray(skin.d.px)) {
+      if (skin.k === 'prop') {
+        // CACHE-CACHE : skin « prop » unique — bots et joueurs indiscernables
+        body.texture = this.tex.prop_body || this.tex.body;
+        body.tint = 0xffffff;
+        body.scale.set(F ? F.scale : 1);
+      } else if (skin.k === 'custom' && skin.d && Array.isArray(skin.d.px)) {
         body.texture = this.textureFromDrawing(skin);
         body.tint = 0xffffff;
         body.scale.set(2.0 * (F ? F.scale : 1));   // dessin 24×24 → corps 48 px
@@ -209,7 +222,7 @@ export class Renderer {
       this.layers.units.addChild(c);
       this.unitViews.set(r.id, { container: c, body, gun, nose, flash, ready, pois, hp, name,
         shadow, base, pattern, id: r.id, bot: r.bot, color: colors[r.color % colors.length],
-        fighter: F, team: r.team, emotes: r.emotes || [],
+        fighter: F, team: r.team, emotes: r.emotes || [], baseScale: body.scale.x,
         flashT: 0, x: -100, y: -100 });
     }
   }
@@ -286,13 +299,70 @@ export class Renderer {
   }
 
   updateZone(z) {
-    if (this._zr === z[2] && this._zt === z[3]) return;
-    this._zr = z[2]; this._zt = z[3];
+    const cx = z[0] !== undefined ? z[0] : 1200, cy = z[1] !== undefined ? z[1] : 1200;
+    if (this._zr === z[2] && this._zt === z[3] && this._zx === cx && this._zy === cy) return;
+    this._zr = z[2]; this._zt = z[3]; this._zx = cx; this._zy = cy;
     this.zoneG.clear();
-    this.zoneG.circle(1200, 1200, z[2]).stroke({ width: 6, color: 0xff5a3c, alpha: 0.95 });
-    this.zoneG.circle(1200, 1200, z[2]).stroke({ width: 26, color: 0xff5a3c, alpha: 0.14 });
+    this.zoneG.circle(cx, cy, z[2]).stroke({ width: 6, color: 0xff5a3c, alpha: 0.95 });
+    this.zoneG.circle(cx, cy, z[2]).stroke({ width: 26, color: 0xff5a3c, alpha: 0.14 });
     if (z[3] === 1) {
-      this.zoneG.circle(1200, 1200, Math.max(10, z[2] - 18)).stroke({ width: 3, color: 0xff8a6c, alpha: 0.5 });
+      this.zoneG.circle(cx, cy, Math.max(10, z[2] - 18)).stroke({ width: 3, color: 0xff8a6c, alpha: 0.5 });
+    }
+  }
+
+  // ---------- LOOT du duel (grenades + armes) ----------
+  syncLoot(lwList) {
+    if (this._lootV === lwList.map(l => l[0]).join(',')) return;
+    this._lootV = lwList.map(l => l[0]).join(',');
+    for (const s of this.lootSprites) s.destroy();
+    this.lootSprites = lwList.map(([id, x, y, kindIdx], i) => {
+      const texKey = ['loot_smoke', 'loot_flash', 'loot_glue', 'loot_fire',
+        'loot_w_rapid', 'loot_w_heavy', 'loot_w_reach'][kindIdx] || 'loot_smoke';
+      const s = new PIXI.Sprite(this.tex[texKey] || this.tex.cube);
+      s.anchor.set(0.5);
+      s.position.set(x, y);
+      s.phase = i * 0.9;
+      this.layers.ground.addChild(s);
+      return s;
+    });
+  }
+
+  // ---------- Fumigènes & feux ----------
+  syncSmoke(list) {
+    this.smokeList = list || [];
+  }
+
+  syncFire(list) {
+    this.fireList = list || [];
+  }
+
+  redrawClouds() {
+    const sg = this.smokeG, fg = this.fireG;
+    sg.clear();
+    for (const [x, y, r, t] of (this.smokeList || [])) {
+      const fade = Math.min(1, t / 1.5);              // fondu de sortie
+      sg.circle(x, y, r * 0.62).fill({ color: 0x79828f, alpha: 0.30 * fade });
+      sg.circle(x, y, r * 0.84).fill({ color: 0x5c6679, alpha: 0.30 * fade });
+      sg.circle(x, y, r).fill({ color: 0x454d5c, alpha: 0.32 * fade });
+      // touffes internes
+      for (let i = 0; i < 5; i++) {
+        const a = i * 1.26 + this.t * 0.35;
+        sg.circle(x + Math.cos(a) * r * 0.4, y + Math.sin(a) * r * 0.4, r * 0.38)
+          .fill({ color: 0x8a94a3, alpha: 0.20 * fade });
+      }
+    }
+    fg.clear();
+    for (const [x, y, r, t] of (this.fireList || [])) {
+      const flick = 0.75 + 0.25 * Math.sin(this.t * 9 + x);
+      const fade = Math.min(1, t / 1.2);
+      fg.circle(x, y, r).fill({ color: 0xff5a1e, alpha: 0.16 * flick * fade });
+      fg.circle(x, y, r * 0.66).fill({ color: 0xff7a3c, alpha: 0.20 * flick * fade });
+      fg.circle(x, y, r * 0.38).fill({ color: 0xffb75e, alpha: 0.26 * flick * fade });
+      for (let i = 0; i < 4; i++) {
+        const a = i * 1.57 + this.t * 1.4;
+        fg.circle(x + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55, 14 * flick)
+          .fill({ color: 0xffd23e, alpha: 0.30 * fade });
+      }
     }
   }
 
@@ -312,16 +382,23 @@ export class Renderer {
       v.container.position.set(st.x, st.y - lift);
       v.shadow.position.set(0, 18 + lift);
       v.shadow.scale.set(1.1 - (st.leapH || 0) * 0.45);
+      // À TERRE : accroupi — corps écrasé, arme baissée
+      const crouch = st.downed ? 0.62 : 1;
+      v.body.scale.set(v.baseScale * crouch);
+      v.gun.visible = !st.downed;
       v.gun.rotation = st.ang;
       v.nose.rotation = st.ang;
-      v.nose.position.set(Math.cos(st.ang) * 14, Math.sin(st.ang) * 14);
+      v.nose.position.set(Math.cos(st.ang) * 14 * crouch, Math.sin(st.ang) * 14 * crouch);
       v.gun.position.set(Math.cos(st.ang) * 8, Math.sin(st.ang) * 8);
+      // CACHE-CACHE : chercheur transformé → pas de nom, pas de marqueur
+      v.name.visible = !(st.disg && st.id !== you);
       // buisson : translucide (le serveur n'envoie QUE les unités visibles)
       let alpha = 1;
       if (st.bush) {
         if (st.id === you) alpha = 0.6;
         else alpha = 0.75;
       }
+      if (st.downed) alpha = Math.min(alpha, 0.8);
       v.container.alpha = alpha;
       // flash de dégâts
       if (st.flash) v.flashT = 0.09;
@@ -339,7 +416,11 @@ export class Renderer {
         v.pois.alpha = 0.75 + 0.25 * Math.sin(this.t * 8);
       } else v.pois.alpha = 0;
       // ralenti : anneau cyan
-      if (st.slowed) {
+      if (st.downed) {
+        v.ready.tint = 0x3d8bff;
+        v.ready.alpha = 0.55 + 0.35 * Math.sin(this.t * 7);
+        v.ready.scale.set(0.85);
+      } else if (st.slowed) {
         v.ready.tint = 0x3adcd4;
         v.ready.alpha = 0.5 + 0.3 * Math.sin(this.t * 5);
         v.ready.scale.set(0.78);
@@ -358,11 +439,16 @@ export class Renderer {
         .fill(isAlly ? 0x3d8bff : wHp > 0.5 ? 0x5ede6b : wHp > 0.25 ? 0xffd23e : 0xff5252);
       if (st.id === you) mePos = st;
     }
-    // cubes : flottement
+    // cubes + loot : flottement
     for (const s of this.cubeSprites) {
       s.y += Math.sin(this.t * 3 + s.phase) * 0.18;
       s.rotation = Math.sin(this.t * 1.5 + s.phase) * 0.12;
     }
+    for (const s of this.lootSprites) {
+      s.y += Math.sin(this.t * 2.6 + s.phase) * 0.22;
+      s.rotation = Math.sin(this.t * 1.2 + s.phase) * 0.1;
+    }
+    this.redrawClouds();
     // tags : TTL + fondu
     for (let i = this.tagSprites.length - 1; i >= 0; i--) {
       const tg = this.tagSprites[i];
@@ -392,6 +478,7 @@ export class Renderer {
           : kind === 3 ? this.tex.bullet_dart
           : this.tex.bullet);
         s.anchor.set(kind === 2 ? 0 : 0.5, 0.5);   // rail : s'étend vers l'avant
+        s.grenKind = 0;
         this.layers.bullets.addChild(s);
         this.bulletSprites.set(b.id, s);
       }
@@ -399,6 +486,13 @@ export class Renderer {
       s.position.set(b.x, b.y);
       s.rotation = b.ang;
       s.scale.set((b.kind | 0) === 2 ? 1.15 : (b.kind | 0) === 1 ? 1.0 : 0.9);
+      // GRENADE loot : teinte par type (fumigène gris / flash jaune / glue cyan / feu orange)
+      const g = b.g | 0;
+      if (g && s.grenKind !== g) {
+        s.grenKind = g;
+        s.tint = g === 1 ? 0xaab2c0 : g === 2 ? 0xffd23e : g === 3 ? 0x3adcd4 : 0xff7a3c;
+        s.scale.set(0.85);
+      }
     }
     // nettoyage des balles disparues
     for (const [id, s] of this.bulletSprites) {

@@ -159,6 +159,12 @@ const mkHuman = (i, party = null) => ({
   const m = new Match(9, [mkHuman(0), mkHuman(1)], null, 'solo');
   activateMap({ walls: [], bushes: [], crates: [] }, []);   // monde vide pour mesurer
   const u = m.units.find(x => x.uname === 'H0');
+  // Fige les bots (sinon ils tirent sur l'unité mesurée → perte de membres
+  // v5 → fausse la mesure de vitesse) et les éloigne (aucune poussée)
+  for (const o of m.units) {
+    if (o.uname === 'H0' || o.uname === 'H1') continue;
+    o.x = 100 + Math.random() * 60; o.y = 100; o.stunT = 999; o.bot = null;
+  }
   // ralenti
   u.x = 700; u.y = 700; u.in.mx = 1; u.in.my = 0;
   const x0 = u.x;

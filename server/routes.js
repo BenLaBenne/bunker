@@ -29,7 +29,7 @@ export function apiRoutes() {
   const r = Router();
 
   r.get('/health', (_req, res) => res.json({ ok: true, time: Date.now() }));
-  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'BUNKER', version: 4 }));
+  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 5 }));
 
   // ---------- Auth (contrat conservé : uname & pword) ----------
   r.post('/auth/register', limit(12, 5 * 60000), async (req, res) => {

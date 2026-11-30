@@ -3,8 +3,10 @@
 //  · bouton TIR : tap = tir auto-visé · MAINTENIR = rafale auto-visée ·
 //    GLISSER = viser (ligne de visée affichée) puis RELÂCHER = tirer ;
 //  · bouton SUPER : idem, glisser pour viser la super ;
+//  · bouton GRENADE (duel) : idem, glisser pour viser le lancer ;
 //  · PC : clic gauche moitié droite = joystick TIR flottant · clic droit = SUPER ·
-//    Espace = tir auto-visé maintenu · E = SUPER auto-visée.
+//    Espace = tir auto-visé maintenu · E = SUPER auto-visée ·
+//    F = grenade auto-visée · C = changer de grenade · H = transformation (cache-cache).
 // Option PC classique (param « Souris + clavier ») : visée curseur, clic = tir.
 
 const JOY_R = 64;          // rayon max du joystick (px écran)
@@ -21,6 +23,7 @@ export class Controls {
     this.moveJoy = null;               // {id, ox, oy, dx, dy}
     this.attackJoy = null;             // {id, ox, oy, dx, dy, t0, dragged, btn}
     this.superJoy = null;              // idem
+    this.grenJoy = null;               // idem (bouton GRENADE, duel)
 
     // Sorties de visée
     this.aimAng = 0;
@@ -38,9 +41,11 @@ export class Controls {
     this.keys = new Set();
     this._ctx = (e) => e.preventDefault();
 
-    // Emotes / tags (clavier PC) — branchés par main.js
+    // Emotes / tags / grenade / transformation (clavier PC) — branchés par main.js
     this.onEmote = null;
     this.onTag = null;
+    this.onGrenadeCycle = null;   // touche C : changer de grenade
+    this.onDisguise = null;       // touche H : transformation (cache-cache)
 
     // Spectateur : tap/clic sur le canvas → observer le joueur visé
     this.spectating = false;
@@ -55,10 +60,13 @@ export class Controls {
       if (e.repeat) return;
       this.keys.add(e.code);
       if (e.code === 'KeyE' || e.code === 'ShiftLeft') this.pulses.push({ kind: 'super', ang: null, dist: 0.55 });
+      if (e.code === 'KeyF') this.pulses.push({ kind: 'gren', ang: null, dist: 0.55 });
       if (e.code === 'Space') e.preventDefault();
-      // Emotes : touches 1-4 · Tag au sol : T
+      // Emotes : touches 1-4 · Tag au sol : T · Grenade : F · Transformation : H
       if (/^Digit[1-4]$/.test(e.code) && this.onEmote) this.onEmote(Number(e.code.slice(5)) - 1);
       if (e.code === 'KeyT' && this.onTag) this.onTag();
+      if (e.code === 'KeyC' && this.onGrenadeCycle) this.onGrenadeCycle();
+      if (e.code === 'KeyH' && this.onDisguise) this.onDisguise();
     };
     this._ku = (e) => this.keys.delete(e.code);
     window.addEventListener('keydown', this._kd);
@@ -97,19 +105,20 @@ export class Controls {
     window.removeEventListener('mouseup', this._mu);
   }
 
-  // ---------- Boutons HUD (TIR / SUPER) — attachés par le HUD ----------
   attachButton(el, kind) {
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const r = el.getBoundingClientRect();
       const joy = { id: e.pointerId, ox: r.left + r.width / 2, oy: r.top + r.height / 2,
         dx: 0, dy: 0, t0: performance.now(), dragged: false, btn: el };
-      if (kind === 'attack') this.attackJoy = joy; else this.superJoy = joy;
+      if (kind === 'attack') this.attackJoy = joy;
+      else if (kind === 'super') this.superJoy = joy;
+      else if (kind === 'gren') this.grenJoy = joy;
       try { el.setPointerCapture(e.pointerId); } catch {}
       el.classList.add('pressed');
     });
     const release = (e) => {
-      const joy = kind === 'attack' ? this.attackJoy : this.superJoy;
+      const joy = kind === 'attack' ? this.attackJoy : kind === 'super' ? this.superJoy : this.grenJoy;
       if (!joy || joy.id !== e.pointerId) return;
       el.classList.remove('pressed');
       this.resolveAimJoy(joy, kind);
@@ -147,7 +156,7 @@ export class Controls {
   }
 
   onMove(e) {
-    for (const joy of [this.moveJoy, this.attackJoy, this.superJoy]) {
+    for (const joy of [this.moveJoy, this.attackJoy, this.superJoy, this.grenJoy]) {
       if (!joy || joy.id !== e.pointerId) continue;
       let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
       const d = Math.hypot(dx, dy);
@@ -168,6 +177,10 @@ export class Controls {
     }
     if (this.superJoy && this.superJoy.id === e.pointerId) {
       this.resolveAimJoy(this.superJoy, 'super');
+      return;
+    }
+    if (this.grenJoy && this.grenJoy.id === e.pointerId) {
+      this.resolveAimJoy(this.grenJoy, 'gren');
     }
   }
 
@@ -175,15 +188,14 @@ export class Controls {
   resolveAimJoy(joy, kind) {
     if (this.attackJoy === joy) this.attackJoy = null;
     if (this.superJoy === joy) this.superJoy = null;
+    if (this.grenJoy === joy) this.grenJoy = null;
     joy.btn && joy.btn.classList.remove('pressed');
     const len = Math.hypot(joy.dx, joy.dy);
     const held = performance.now() - joy.t0;
     if (joy.dragged && len > DRAG_PX) {
       this.pulses.push({ kind, ang: Math.atan2(joy.dy, joy.dx), dist: Math.max(0.25, Math.min(1, len / JOY_R)) });
-    } else if (kind === 'attack' && held < TAP_MS) {
-      this.pulses.push({ kind: 'attack', ang: null, dist: 0.55 });   // tap = tir auto-visé
-    } else if (kind === 'super') {
-      this.pulses.push({ kind: 'super', ang: null, dist: 0.55 });    // tap super = auto-visé
+    } else if (held < TAP_MS) {
+      this.pulses.push({ kind, ang: null, dist: 0.55 });   // tap = auto-visé (tir / super / grenade)
     }
     // maintien sans drag : l'autoFire continu était actif → il s'arrête simplement
     this.autoFire = false;
@@ -234,6 +246,10 @@ export class Controls {
       this.aiming = 'super';
       this.aimAng = Math.atan2(this.superJoy.dy, this.superJoy.dx);
       this.aimDist = Math.max(0.25, Math.min(1, Math.hypot(this.superJoy.dx, this.superJoy.dy) / JOY_R));
+    } else if (this.grenJoy && this.grenJoy.dragged) {
+      this.aiming = 'gren';
+      this.aimAng = Math.atan2(this.grenJoy.dy, this.grenJoy.dx);
+      this.aimDist = Math.max(0.25, Math.min(1, Math.hypot(this.grenJoy.dx, this.grenJoy.dy) / JOY_R));
     }
     return this;
   }
@@ -246,7 +262,7 @@ export class Controls {
 
   /** État du joystick de tir ancré sur un bouton (knob dans le bouton). */
   btnJoyState(kind) {
-    const joy = kind === 'attack' ? this.attackJoy : this.superJoy;
+    const joy = kind === 'attack' ? this.attackJoy : kind === 'super' ? this.superJoy : this.grenJoy;
     if (!joy || !joy.btn) return null;
     return { dx: joy.dx, dy: joy.dy, dragged: joy.dragged };
   }

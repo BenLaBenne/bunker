@@ -1,15 +1,16 @@
 // server/game/GameServer.js — Matchmaking + relais WebSocket : UNE file par mode
-// (survie solo/duo/trio, DM, TDM), compte à rebours, remplissage par des bots,
-// PARTIES entre amis (invitations WS → même équipe en duo/trio), diffusion de
-// snapshots 15 Hz FILTRÉS PAR VISION (buissons façon BrawlStars), emotes, tags,
+// (survie solo/duo/trio, DM, TDM, DUEL 1v1, CACHE-CACHE), compte à rebours,
+// remplissage par des bots, PARTIES entre amis (invitations WS → même équipe),
+// diffusion de snapshots 15 Hz FILTRÉS PAR VISION (buissons + fumigènes),
+// grenades ({t:'n'}), transformation du chercheur ({t:'disg'}), emotes, tags,
 // spectateur avec choix du joueur observé, sauvegarde des résultats en BDD.
 import { WebSocketServer } from 'ws';
 import { db } from '../db/index.js';
 import { getUserByToken } from '../auth.js';
 import { Match } from './Match.js';
-import { CFG, MODES, UNIT_COLORS, BOT_NAMES } from './const.js';
+import { CFG, MODES, DOWNED_MODES, UNIT_COLORS, BOT_NAMES } from './const.js';
 import { FIGHTERS, fighterById, unlockedIds } from './fighters.js';
-import { buildDefaultMap, finalizeMap } from './map.js';
+import { buildDefaultMap, buildDuelMap, finalizeMap } from './map.js';
 import { CATALOG, describeCosmetic } from './shop.js';
 import { runtime } from './state.js';
 
@@ -203,6 +204,26 @@ export function startGameServer(httpServer) {
           if (u && !u.dead) match.pushTag(u);
           break;
         }
+        // ---- Grenade (duel) : lancer du type sélectionné ----
+        case 'n': {
+          const u = match && ws.player && match.unitByConn(ws);
+          if (u && !u.dead && !u.downed) {
+            const ax = clampN(msg.ax), ay = clampN(msg.ay);
+            if (ax || ay) match.throwGrenade(u, Math.atan2(ay, ax), clampAd(msg.ad));
+          }
+          break;
+        }
+        case 'gsel': {
+          const u = match && ws.player && match.unitByConn(ws);
+          if (u) match.selectGrenade(u, String(msg.k || ''));
+          break;
+        }
+        // ---- Cache-cache : transformation du chercheur en bot ----
+        case 'disg': {
+          const u = match && ws.player && match.unitByConn(ws);
+          if (u) match.disguise(u);
+          break;
+        }
         // ---- Party entre amis ----
         case 'party_invite': {
           if (!ws.player) return;
@@ -310,8 +331,11 @@ export function startGameServer(httpServer) {
     }
     if (!humans.length) return;
     matchId++;
-    // Carte tirée au sort parmi les cartes publiées (défaut : bunker original)
-    const mapDef = mapPool[Math.floor(Math.random() * mapPool.length)] || buildDefaultMap();
+    // DUEL : toujours la grande carte dédiée ; sinon carte tirée au sort parmi
+    // les cartes publiées (défaut : bunker original)
+    const mapDef = mode === 'duel'
+      ? buildDuelMap()
+      : (mapPool[Math.floor(Math.random() * mapPool.length)] || buildDefaultMap());
     match = new Match(matchId, humans, mapDef, mode);
     console.log(`[game] Match #${matchId} [${M.label}] — ${humans.length} humain(s) + ${match.units.length - humans.length} bots — carte « ${match.mapDef.name} »`);
 
@@ -334,15 +358,32 @@ export function startGameServer(httpServer) {
         emotes: h ? h.emotes.slice(0, 4) : []
       };
     });
+    // CACHE-CACHE : roster ANONYMISÉ par destinataire — le chercheur ne doit pas
+    // savoir quel « prop » est le joueur caché. Skin unique pour tous.
+    const PROP_SKIN = { k: 'prop' };
+    const rosterFor = (viewer) => {
+      if (mode !== 'prophunt') return roster;
+      return roster.map(r => {
+        const u = match.unit(r.id);
+        let name = 'PROP';
+        if (r.id === viewer.id) name = r.uname;                       // moi
+        else if (u && u.role === 'seeker' && viewer.role !== 'seeker') name = 'CHERCHEUR';
+        return { ...r, uname: name, bot: r.id !== viewer.id ? true : r.bot,
+          skin: PROP_SKIN, tag: { k: 'none' }, emotes: [] };
+      });
+    };
     const payload = {
       t: 'match',
       id: matchId,
       mode: {
         key: mode, label: M.label, teamSize: M.teamSize, respawn: M.respawn,
-        killTarget: M.killTarget, timeS: M.timeS
+        killTarget: M.killTarget, timeS: M.timeS,
+        rounds: M.rounds || 0, shots: M.shots || 0,
+        downed: DOWNED_MODES.includes(mode)
       },
       map: {
         world: match.mapDef.world,
+        center: match.cx,
         name: match.mapDef.name,
         walls: match.mapDef.walls,
         bushes: match.mapDef.bushes,
@@ -354,16 +395,20 @@ export function startGameServer(httpServer) {
         unitR: CFG.UNIT_R, hitR: CFG.HIT_R,
         bushRevealR: CFG.BUSH_REVEAL_R,
         zoneStartS: M.zone ? CFG.ZONE_START_S : 0,
-        cubeHp: CFG.CUBE_HP, cubeDmgPct: CFG.CUBE_DMG_PCT
+        cubeHp: CFG.CUBE_HP, cubeDmgPct: CFG.CUBE_DMG_PCT,
+        grenRange: CFG.GRENADE.range, downedTimeS: CFG.DOWN_TIME_S
       },
       roster,
       colors: UNIT_COLORS
     };
     for (const u of match.units) {
       if (!u.human) continue;
-      const idx = roster.findIndex(r => r.id === u.id);
-      u.human.send(JSON.stringify({ ...payload, you: { id: u.id, spawn: idx, color: u.colorIdx,
-        fighter: u.fighter, team: u.team } }));
+      const r = rosterFor(u);
+      const idx = r.findIndex(x => x.id === u.id);
+      u.human.send(JSON.stringify({ ...payload, roster: r,
+        you: { id: u.id, spawn: idx, color: u.colorIdx,
+          fighter: u.fighter, team: u.team, role: u.role || '',
+          shots: u.shots || 0 } }));
     }
 
     let snapTick = 0;

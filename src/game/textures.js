@@ -447,5 +447,57 @@ export function makeTextures(app) {
     T.emote_bubble = gen(g);
   }
 
+  // ================= CACHE-CACHE : corps « prop » (bots déguisements) =================
+  {
+    const g = new PIXI.Graphics();
+    // robot dortoir : coque grise-verte, visière, antenne
+    g.circle(34, 34, 27).fill({ color: 0x8fa08a, alpha: 0.25 });
+    g.circle(34, 34, 24).fill(0x77887a);
+    g.circle(34, 34, 24).stroke({ width: 4, color: 0x556455 });
+    g.circle(24, 26, 9).fill({ color: 0xa8b8a0, alpha: 0.5 });
+    g.roundRect(20, 26, 28, 10, 5).fill(0x39424a);            // visière sombre
+    g.circle(26, 31, 3).fill(0x9df2ec);                        // œil lumineux
+    g.circle(38, 31, 3).fill(0x9df2ec);
+    g.moveTo(34, 10).lineTo(34, 2).stroke({ width: 3, color: 0x556455 });   // antenne
+    g.circle(34, 2, 4).fill(0xff5252);
+    T.prop_body = gen(g);
+  }
+
+  // ================= DUEL : LOOT (grenades + armes au sol) =================
+  const lootGren = (id, bodyColor, glowColor, mark) => {
+    const g = new PIXI.Graphics();
+    g.circle(24, 26, 21).fill({ color: glowColor, alpha: 0.22 });
+    g.roundRect(15, 14, 18, 24, 8).fill(bodyColor);
+    g.roundRect(15, 14, 18, 24, 8).stroke({ width: 2.5, color: 0x0e1116 });
+    g.roundRect(18, 8, 12, 8, 3).fill(0x39404e);               // capsule
+    if (mark === 'cloud') g.circle(24, 24, 5).fill(0xe8ecf2);
+    if (mark === 'bolt') { g.moveTo(27, 17).lineTo(21, 25).lineTo(25, 25).lineTo(21, 33)
+      .stroke({ width: 2.5, color: 0xfff3d6 }); }
+    if (mark === 'drop') { g.circle(21, 26, 3).fill(0x9df2ec); g.circle(27, 22, 2.4).fill(0x9df2ec); }
+    if (mark === 'flame') { g.moveTo(24, 18).lineTo(29, 26).lineTo(24, 32).lineTo(20, 25)
+      .closePath().fill(0xffd23e); }
+    T['loot_g_' + id] = gen(g);
+  };
+  lootGren('smoke', 0x8a94a3, 0xaab2c0, 'cloud');
+  lootGren('flash', 0xffd23e, 0xfff3b0, 'bolt');
+  lootGren('glue', 0x3adcd4, 0x9df2ec, 'drop');
+  lootGren('fire', 0xff7a3c, 0xffb75e, 'flame');
+  T.loot_smoke = T.loot_g_smoke; T.loot_flash = T.loot_g_flash;
+  T.loot_glue = T.loot_g_glue; T.loot_fire = T.loot_g_fire;
+  // Armes améliorées : étui doré avec éclair
+  const lootGun = (id, tint) => {
+    const g = new PIXI.Graphics();
+    g.circle(24, 26, 21).fill({ color: tint, alpha: 0.24 });
+    g.roundRect(10, 20, 28, 12, 5).fill(0x2a2f38);
+    g.roundRect(10, 20, 28, 12, 5).stroke({ width: 2.5, color: tint });
+    g.roundRect(4, 23, 8, 6, 2).fill(tint);                    // canon
+    g.moveTo(24, 8).lineTo(19, 18).lineTo(24, 18).lineTo(20, 27)
+      .stroke({ width: 3, color: 0xfff3d6 });                  // éclair
+    T['loot_w_' + id] = gen(g);
+  };
+  lootGun('rapid', 0xffd23e);
+  lootGun('heavy', 0xff5252);
+  lootGun('reach', 0x3adcd4);
+
   return T;
 }

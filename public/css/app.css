@@ -1,5 +1,5 @@
 /* ============================================================
-   BUNKER — Direction artistique « bunker industriel »
+   OXIDE — Direction artistique « bunker industriel »
    Béton sombre · métal stencillé · néon chaud (hazard orange)
    Palette : --bg béton nuit, --accent orange danger, --good toxique
    ============================================================ */
@@ -496,7 +496,7 @@ label.row.chk { flex-direction: row; align-items: center; gap: 10px; font-size: 
 #banner-txt { display: block; font-size: 30px; letter-spacing: 0.12em; color: var(--accent-2); text-shadow: 0 0 24px rgba(255,157,46,0.5), 0 3px 0 #000; }
 #banner-sub { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; letter-spacing: 0.06em; font-family: 'Segoe UI', system-ui, sans-serif; }
 
-/* Réapparition DM/TDM */
+/* Réapparition DM/TDM + À TERRE (showdown) */
 #respawn-banner {
   position: absolute; top: 34%; left: 50%; transform: translateX(-50%);
   background: rgba(12,14,18,0.9);
@@ -506,6 +506,84 @@ label.row.chk { flex-direction: row; align-items: center; gap: 10px; font-size: 
 }
 #respawn-banner b { font-size: 13px; letter-spacing: 0.14em; color: var(--danger); }
 #respawn-banner span { font-size: 34px; color: #fff; }
+#respawn-banner.downed { border-color: var(--info); animation: pulse 1s infinite; }
+#respawn-banner.downed b { color: var(--info); }
+
+/* MEMBRES (bras / jambes) */
+#limb-bar { display: flex; gap: 5px; align-items: center; }
+#limb-bar .limb { width: 9px; height: 22px; border-radius: 4px; background: var(--accent); position: relative; }
+#limb-bar .limb.leg { width: 22px; height: 9px; }
+#limb-bar .limb::after { content: ''; position: absolute; inset: 0; border-radius: 4px; border: 1px solid rgba(0,0,0,0.4); }
+#limb-bar .limb.lost { background: #39404d; opacity: 0.65; }
+#limb-bar.hurt .limb:first-child { box-shadow: 0 0 6px rgba(255,82,82,0.4); }
+
+/* Arme ramassée (duel) */
+#weapon-chip { display: flex; flex-direction: column; align-items: center; background: rgba(255,210,62,0.1); border: 1px solid var(--accent-2); border-radius: 6px; padding: 4px 10px; }
+#weapon-chip b { color: var(--accent-2); font-size: 11px; letter-spacing: 0.08em; }
+#weapon-chip span { font-size: 9px; color: var(--muted); }
+
+/* Barre de GRENADES (duel) : fumigène / flash / glue / feu */
+#gren-bar { position: absolute; bottom: 12px; right: 26px; display: flex; gap: 7px; }
+.gren-chip {
+  width: 52px; height: 58px; border-radius: 8px;
+  background: rgba(20,23,30,0.8); border: 1.5px solid var(--line-2);
+  color: var(--txt); cursor: pointer; pointer-events: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-family: var(--stencil);
+}
+.gren-chip i { width: 16px; height: 20px; border-radius: 5px; background: #8a94a3; position: relative; }
+.gren-chip[data-g="flash"] i { background: #ffd23e; }
+.gren-chip[data-g="glue"] i { background: #3adcd4; }
+.gren-chip[data-g="fire"] i { background: #ff7a3c; }
+.gren-chip b { font-size: 12px; }
+.gren-chip.sel { border-color: var(--accent-2); box-shadow: 0 0 12px rgba(255,157,46,0.45); }
+.gren-chip.empty { opacity: 0.45; }
+
+/* Bouton GRENADE façon BrawlStars (duel) */
+#gren-btn {
+  position: absolute; right: 148px; bottom: 18px;
+  width: 84px; height: 84px; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,0.22);
+  background: rgba(20,23,30,0.6);
+  color: #fff; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; flex-direction: column;
+  font-family: var(--stencil); letter-spacing: 0.08em; font-size: 11px;
+}
+#gren-btn.pressed { background: rgba(58,220,212,0.25); }
+#gren-fill { position: absolute; inset: -2px; border-radius: 50%;
+  background: conic-gradient(rgba(58,220,212,0.4) var(--p, 100%), transparent 0); pointer-events: none; }
+#gren-knob { position: absolute; left: 50%; top: 50%; width: 44%; height: 44%; margin: -22% 0 0 -22%;
+  border-radius: 50%; background: radial-gradient(circle at 36% 32%, #6fe0d8, #2a5a58 74%);
+  border: 2px solid rgba(255,255,255,0.25); transition: transform 0.04s linear; pointer-events: none; }
+#gren-btn[hidden] { display: none; }
+
+/* Transformation (cache-cache — chercheur) */
+#disg-btn {
+  position: absolute; right: 246px; bottom: 30px;
+  width: 88px; height: 62px; border-radius: 12px;
+  background: rgba(60,66,80,0.8); border: 2px solid #8f9bff;
+  color: #dfe3ff; cursor: pointer; font-family: var(--stencil);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 12px; letter-spacing: 0.08em;
+}
+#disg-btn .ready-badge { display: none; }
+#disg-btn.ready { border-color: var(--good); color: #c9ffd6; box-shadow: 0 0 16px rgba(94,222,107,0.4); }
+#disg-btn.ready #disg-cd::after { content: ''; }
+#disg-btn[hidden] { display: none; }
+#disg-cd { font-size: 10px; color: var(--muted); font-style: normal; }
+
+/* Voile blanc de l'aveuglement (grenade flash) */
+#flash-overlay {
+  position: absolute; inset: 0; background: #ffffff;
+  opacity: 0; pointer-events: none; transition: opacity 0.12s linear;
+}
+#flash-overlay[hidden] { display: none; }
+
+/* Chips cache-cache */
+#shots-chip b { color: var(--accent-2); }
+#shots-chip.urgent b { color: var(--danger); animation: pulse 0.7s infinite; }
+#survive-chip b { color: var(--good); }
+#round-chip b { color: var(--accent-2); }
 
 /* Barre emotes + tag */
 #emote-bar {
@@ -576,8 +654,8 @@ label.row.chk { flex-direction: row; align-items: center; gap: 10px; font-size: 
 #hud.hud--mobile #fire-btn { width: 96px; height: 96px; right: 18px; bottom: 22px; }
 #hud.hud--mobile #super-btn { right: 128px; bottom: 96px; width: 74px; height: 74px; }
 #hud.hud--mobile #emote-bar { bottom: 132px; }
-#hud.hud--mouse #fire-btn, #hud.hud--mouse #super-btn,
-#hud.hud--mouse #joy-base, #hud.hud--mouse #emote-bar { display: none !important; }
+#hud.hud--mouse #fire-btn, #hud.hud--mouse #super-btn, #hud.hud--mouse #gren-btn,
+#hud.hud--mouse #disg-btn, #hud.hud--mouse #joy-base, #hud.hud--mouse #emote-bar { display: none !important; }
 #hud.hud--mouse #hud-bottom { justify-content: flex-start; }
 #hud.hud--mouse #self-bar { max-width: 60vw; }
 

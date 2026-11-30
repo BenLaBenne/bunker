@@ -1,4 +1,4 @@
-# BUNKER v3 — Guide de déploiement (Render FREE + Alwaysdata PostgreSQL FREE)
+# OXIDE v5 — Guide de déploiement (Render FREE + Alwaysdata PostgreSQL FREE)
 
 ## 1. Mettre à jour le dépôt (IMPORTANT — remplacement complet)
 
@@ -11,10 +11,10 @@ cd bunker                       # votre clone local
 git checkout main && git pull
 # supprimer tout SAUF .git
 find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-# extraire le zip v5 par-dessus
-unzip ~/Downloads/bunker.zip -d .
+# extraire le zip par-dessus
+unzip ~/Downloads/oxide.zip -d .
 git add -A
-git commit -m "v5 — spectateur (changement de joueur) + HUD conditionnel + visée améliorée + panneau ADMIN (users, fighters, cartes + éditeur de map)"
+git commit -m "v5 OXIDE — duel 1v1 (3 manches + grenades), cache-cache, membres (bras/jambes), à terre/revive"
 git push
 ```
 
@@ -52,7 +52,8 @@ Build `npm install`, start `npm start`, health check `/api/health`.
   - **CARTES** : créer / éditer des cartes avec **éditeur intégré** (murs,
     buissons, caisses), publier (→ rotation des parties) / dépublier / supprimer.
 - Migration automatique : tables `fighters` + `maps` (seed du bunker par défaut)
-  et colonnes `users.is_admin` / `users.banned` ajoutées au démarrage.
+  et colonnes `users.is_admin` / `users.banned` ajoutées au démarrage. Le jeu
+  s'appelle OXIDE ; la carte par défaut historique garde le nom « Bunker ».
 
 ## 4. Vérifier
 
@@ -60,13 +61,16 @@ Build `npm install`, start `npm start`, health check `/api/health`.
 2. **Créer un compte** → menu avec **⚙ ADMIN** (si admin), **🏆 TROPHÉES**, **PARAMS**.
 3. 🏆 TROPHÉES → route des fighters (RANGER débloqué à 0, BRUTE à 30, SNIPER à 80,
    GRENADIER à 150, TANK à 250, VIPER à 400) — cliquer un fighter débloqué le sélectionne.
-4. JOUER → **sélection du fighter avant le départ** → compte à rebours 5 s →
-   la partie se remplit avec 9 bots (fighters variés).
+4. JOUER → **sélection du mode** (survie solo/duo/trio, DM, TDM, DUEL 1v1,
+   CACHE-CACHE) → **sélection du fighter avant le départ** → compte à rebours 5 s →
+   la partie se remplit avec des bots (fighters variés).
 5. Contrôles « Auto » : PC = souris + clavier **sans joysticks affichés**, mobile =
    joysticks BrawlStars. Glisser sur **TIR** pour viser (la ligne s'arrête aux murs,
    snap sur la cible), relâcher pour tirer · tap = tir auto-visé · maintien = rafale ·
-   glisser sur **SUPER** pour la super (clic droit / E en mode souris).
-6. Éliminé → **Spectateur** : ◀ ▶ ou clic sur un joueur pour changer de joueur observé.
+   glisser sur **SUPER** pour la super (clic droit / E en mode souris) ·
+   **F** = grenade (duel) · **C** = changer de grenade · **H** = transformation (cache-cache).
+6. Showdown : éliminé = **À TERRE 5 s** — touché une fois = mort définitive, sinon
+   **relevé** avec 40 % des PV. DM/TDM → Spectateur (◀ ▶ ou clic sur un joueur).
 7. Gains par rang : 1er +8 🏆 … 10e −4 (plancher 0) → déblocages persistés en BDD.
 
 ## 5. Notes free plan

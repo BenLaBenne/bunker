@@ -60,7 +60,9 @@ async function boot() {
     onSpecPrev: () => scene && scene.spectateCycle(-1),
     onSpecNext: () => scene && scene.spectateCycle(1),
     onEmote: (i) => scene && scene.sendEmote(i),
-    onTag: () => scene && scene.sendTag()
+    onTag: () => scene && scene.sendTag(),
+    onGrenSel: (k) => scene && scene.sendGrenSel(k),
+    onDisguise: () => scene && scene.sendDisguise()
   });
   hud.attachControls(controls);
   const scene = new GameScene(app, renderer, fx, hud, controls, net, settings);
@@ -79,8 +81,8 @@ async function boot() {
     if (scene && scene.active) {
       hud.setMobile(controls.isTouch);
       hud.setHint(!controls.isTouch ? (controls.mode === 'mouse'
-        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · 1-4 = EMOTE · T = TAG'
-        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · T = TAG')
+        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · F = GRENADE · C = changer · 1-4 = EMOTE · T = TAG'
+        : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · F = grenade · T = TAG')
         : '');
     }
   }
@@ -194,9 +196,20 @@ async function boot() {
     }
   }
 
-  // ---- Clavier PC : emotes (1-4) + tag (T) ----
+  // ---- Clavier PC : emotes (1-4) + tag (T) + grenades (F lance, C change) + transformation (H) ----
   controls.onEmote = (i) => scene && scene.sendEmote(i);
   controls.onTag = () => scene && scene.sendTag();
+  controls.onGrenadeCycle = () => {
+    if (!scene || !scene.active || scene.modeInfo.key !== 'duel') return;
+    const order = ['smoke', 'flash', 'glue', 'fire'];
+    const has = order.filter(k => (scene.myGren && scene.myGren[k]) > 0);
+    if (!has.length) { menu.toast('Aucune grenade — ramasse du loot au sol !'); return; }
+    const cur = has.indexOf(scene.myGrenSel);
+    const next = has[(cur + 1) % has.length];
+    scene.sendGrenSel(next);
+    menu.toast('GRENADE : ' + next.toUpperCase());
+  };
+  controls.onDisguise = () => scene && scene.sendDisguise();
 
   // ---- Boucle ----
   app.ticker.add((t) => {

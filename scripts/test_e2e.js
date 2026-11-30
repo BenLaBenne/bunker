@@ -16,7 +16,7 @@ const UNAME = 'e2e_' + Math.random().toString(36).slice(2, 8);
 let cookie = '';
 
 async function main() {
-  console.log(`\n=== BUNKER e2e — ${BASE} (joueur ${UNAME}) ===\n`);
+  console.log(`\n=== OXIDE e2e — ${BASE} (joueur ${UNAME}) ===\n`);
 
   // 1. Page
   const html = await fetch(BASE + '/');
