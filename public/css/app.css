@@ -37,7 +37,9 @@ body {
 }
 #game, #game canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
-/* ---------- Écrans (acier strié + halo rouille) ---------- */
+/* ---------- Écrans (acier strié + halo rouille) ----------
+   RÈGLE D'OR : la PAGE ne scrolle JAMAIS — tout tient dans le viewport,
+   les listes longues défilent DANS leur colonne (topbar toujours visible). */
 .screen {
   position: fixed; inset: 0; z-index: 20;
   background:
@@ -46,16 +48,28 @@ body {
     repeating-linear-gradient(90deg, transparent 0 26px, rgba(255,255,255,0.011) 26px 27px),
     linear-gradient(180deg, #14110d 0%, #12100d 60%, #0d0b08 100%);
   display: flex; align-items: center; justify-content: center;
-  overflow-y: auto;
+  overflow: hidden;
+  padding: 58px 0 10px;
 }
 .screen.overlay { background: rgba(10, 8, 6, 0.82); backdrop-filter: blur(3px); }
 
 .center-col {
-  display: flex; flex-direction: column; align-items: center; gap: 16px;
-  width: min(94vw, 560px); margin: 0 auto; padding: 18px 0 26px;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  width: min(94vw, 560px); margin: 0 auto;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-dim) transparent;
+  padding: 12px 4px 14px;
 }
 .center-col.wide { width: min(96vw, 1080px); }
 .center-col.wide .footnote { text-align: center; }
+.center-col::-webkit-scrollbar { width: 8px; }
+.center-col::-webkit-scrollbar-thumb { background: var(--accent-dim); border-radius: 4px; }
+/* Conteneurs de contenu : prennent toute la largeur de la colonne
+   (align-items:center sinon les réduit à leur largeur de contenu) */
+#shop-body, #news-list, #friends-list,
+#admin-users, #admin-caps, #admin-maps, #admin-textures, #admin-news { width: 100%; }
 
 /* ---------- LOGO OXIDE (identité : rouille + patine) ---------- */
 .logo {
@@ -182,10 +196,11 @@ body {
   font-size: 15px;
   width: 100%;
 }
-.frow input[type="color"] { padding: 2px; height: 38px; width: 100%; }
-.frow { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+.frow input[type="color"] { padding: 2px; height: 34px; width: 100%; }
+.frow { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .frow.wide { grid-column: 1 / -1; }
-.fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.frow input, .frow textarea, .frow select { padding: 8px 10px; font-size: 13px; }
+.fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
 .row.chk { justify-content: flex-start; }
 
@@ -313,13 +328,15 @@ body {
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
   border: 1px solid var(--line-2);
   border-radius: 10px;
-  padding: 8px 12px;
+  padding: 7px 10px;
   text-align: center;
-  min-width: 108px;
+  min-width: 104px;
   cursor: pointer;
   transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
   display: flex; flex-direction: column; gap: 2px; align-items: center;
 }
+/* Cartes EN-DESSOUS de la ligne (alternance anti-chevauchement) */
+.tr-card.tr-below { bottom: auto; top: 26px; }
 .tr-card b { font-family: var(--stencil); font-size: 12.5px; color: var(--fc); letter-spacing: 0.05em; }
 .tr-card span { font-size: 10px; color: var(--muted); }
 .tr-card .tr-thresh { font-style: normal; font-size: 10px; color: var(--accent-2); font-weight: 700; }
@@ -347,6 +364,17 @@ body {
   background: rgba(20,16,12,0.9); border: 1px solid var(--accent-dim);
   padding: 2px 7px; border-radius: 7px; white-space: nowrap;
 }
+.tr-power { font-style: normal; font-size: 10px; color: var(--patina); font-weight: 700; letter-spacing: 0.03em; }
+
+/* Petits écrans (téléphones / fenêtres basses) : la route des trophées et
+   le menu tiennent SANS scroll. */
+@media (max-height: 760px) {
+  .tr-road { height: 150px; margin: 14px 0 4px; }
+  .tr-card { padding: 5px 9px; min-width: 92px; }
+  .logo.small { font-size: clamp(30px, 6vw, 44px); padding-bottom: 8px; }
+  .btn-play { font-size: 19px; padding: 14px 52px; }
+  .mode-btn { padding: 9px 6px; }
+}
 
 /* ---------- File d'attente : mini-cartes de capacités ---------- */
 .queue-mode-line { font-size: 13px; color: var(--muted); letter-spacing: 0.08em; }
@@ -372,19 +400,19 @@ body {
 .fighter-mini.selected { border-color: var(--fc); box-shadow: 0 0 12px color-mix(in srgb, var(--fc) 55%, transparent); }
 .fighter-mini.locked { opacity: 0.55; cursor: not-allowed; }
 
-/* ---------- Boutique ---------- */
-.shop-sub { margin: 18px 0 8px; font-family: var(--stencil); color: var(--accent); letter-spacing: 0.08em; }
-.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; width: 100%; }
+/* ---------- Boutique (compacte : tout visible sans scroll) ---------- */
+.shop-sub { margin: 8px 0 4px; font-family: var(--stencil); color: var(--accent); letter-spacing: 0.08em; font-size: 14px; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; width: 100%; }
 .shop-item {
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  padding: 12px;
-  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  padding: 8px 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
   text-align: center;
   position: relative;
 }
-.shop-item b { font-size: 13px; }
+.shop-item b { font-size: 12px; }
 .shop-item.equipped { border-color: var(--good); box-shadow: 0 0 14px rgba(94,222,107,0.2); }
 .shop-item.new { border-style: dashed; cursor: pointer; }
 .shop-item.new:hover { border-color: var(--accent); }
@@ -394,14 +422,14 @@ body {
   color: #0e1a10; background: var(--good); padding: 2px 7px; border-radius: 6px;
 }
 .shop-art {
-  width: 64px; height: 64px; border-radius: 12px;
+  width: 52px; height: 52px; border-radius: 12px;
   background: radial-gradient(circle at 34% 28%, rgba(255,255,255,0.14), rgba(0,0,0,0.4)), #14100c;
   border: 1px solid var(--line);
   display: flex; align-items: center; justify-content: center;
-  font-size: 26px; color: var(--accent);
+  font-size: 22px; color: var(--accent);
   position: relative; overflow: hidden;
 }
-.shop-art::before { content: ''; font-size: 30px; }
+.shop-art::before { content: ''; font-size: 26px; }
 .shop-art.art-default::before { content: '⚙'; color: var(--steel); }
 .shop-art.art-rouille::before { content: '🛢'; }
 .shop-art.art-patine::before { content: '🜛'; color: var(--patina); }
@@ -441,14 +469,14 @@ body {
   font-size: 10px; font-weight: 900; border-radius: 9px; padding: 1px 6px;
   margin-left: 5px; vertical-align: middle;
 }
-.admin-form { padding: 16px; display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.admin-form { padding: 12px; display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .admin-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .admin-row {
-  display: flex; align-items: center; gap: 9px;
+  display: flex; align-items: center; gap: 8px;
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 9px 12px; margin-bottom: 8px; flex-wrap: wrap;
+  padding: 6px 10px; margin-bottom: 6px; flex-wrap: wrap;
 }
 .admin-row .uname { font-size: 14px; color: var(--accent-2); font-family: var(--stencil); letter-spacing: 0.03em; }
 .admin-row .grow { flex: 1; font-size: 11.5px; color: var(--muted); min-width: 120px; }
@@ -461,19 +489,19 @@ body {
 }
 .party-bar b { color: var(--patina); font-family: var(--stencil); letter-spacing: 0.05em; }
 
-/* ---------- Textures admin ---------- */
-.tex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; width: 100%; }
+/* ---------- Textures admin (grille compacte) ---------- */
+.tex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; width: 100%; }
 .tex-item {
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
   border: 1px solid var(--line-2);
   border-radius: 11px;
-  padding: 10px;
-  display: flex; flex-direction: column; gap: 7px;
+  padding: 8px;
+  display: flex; flex-direction: column; gap: 5px;
 }
-.tex-item b { font-size: 12.5px; }
+.tex-item b { font-size: 12px; }
 .tex-key { font-size: 10px; color: var(--muted); font-family: monospace; }
 .tex-preview {
-  height: 62px; display: flex; align-items: center; justify-content: center;
+  height: 48px; display: flex; align-items: center; justify-content: center;
   background: #14100c; border: 1px solid var(--line); border-radius: 9px;
 }
 .tex-swatch {

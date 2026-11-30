@@ -100,16 +100,16 @@ check('V2Admin toujours admin', users.some(u => u.uname === 'V2Admin' && Number(
 
 // fighters (capacités) : lignes v2 remplacées par le roster OXIDE v2
 const frows = await db.query('SELECT id FROM fighters ORDER BY sort, id');
-check('capacités = 6 defaults v2', frows.length === 6,
+check('capacités = 7 defaults v2', frows.length === 7,
   frows.map(f => f.id).join(', '));
 check('lignes v2 supprimées', !frows.some(f => ['rust', 'brick', 'volt', 'mole', 'wraith'].includes(f.id)));
-check('roster chargé = 6', roster.length === 6 && CAPACITIES.length === 6);
-check('roster : ids + stats uniques',
-  roster.every(c => c.attack && c.super && c.hp >= 800 && c.speed >= 140) &&
-  new Set(roster.map(c => c.id)).size === 6);
+check('roster chargé = 7', roster.length === 7 && CAPACITIES.length === 7);
+check('roster : ids + stats uniques (pouvoirs)',
+  roster.every(c => c.attack && c.power && !c.super && c.hp >= 800 && c.speed >= 140) &&
+  new Set(roster.map(c => c.id)).size === 7);
 check('set par défaut présent', DEFAULT_CAPACITIES.every(c => frows.some(f => f.id === c.id)),
   DEFAULT_CAPACITIES.map(c => c.id).join(', '));
-check('admin env promu (pas de doublon)', frows.length === 6 && users.length === 2);
+check('admin env promu (pas de doublon)', frows.length === 7 && users.length === 2);
 
 // maps : ligne v2 supprimée, Bunker seedé et publiée
 const mrows = await db.query('SELECT name, data, published FROM maps');
@@ -129,7 +129,7 @@ check('table textures créée', trows.length === 1);
 await seed(db);
 const frows2 = await db.query('SELECT id FROM fighters');
 const mrows2 = await db.query('SELECT id FROM maps');
-check('seed ré-idempotent (6 capacités / 1 map)', frows2.length === 6 && mrows2.length === 1);
+check('seed ré-idempotent (7 capacités / 1 map)', frows2.length === 7 && mrows2.length === 1);
 
 console.log(fails === 0 ? '\n[sim] TOUS LES TESTS PASSENT' : `\n[sim] ${fails} ÉCHEC(S)`);
 process.exit(fails === 0 ? 0 : 1);

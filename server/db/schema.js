@@ -99,6 +99,42 @@ export function schemaStatements(dialect) {
   return S;
 }
 
+/** Vérifie au boot que chaque table « recréable » est UTILISABLE : le SELECT
+ *  porte sur ses colonnes clés → détecte une table absente OU à la structure
+ *  incompatible (base v2 partielle). La table cassée est reconstruite au
+ *  format v3 puis re-remplie par le seed. Ces tables ne portent que des
+ *  données recréables — JAMAIS users / fighters / maps (gérées par les
+ *  migrations de colonnes / reconstruction maps). */
+export async function verifyTables(db) {
+  const REBUILDABLE = {
+    sessions: ['id', 'user_id', 'expires_at'],
+    match_players: ['match_id', 'user_id', 'kills', 'rank'],
+    drawings: ['id', 'user_id', 'kind', 'data'],
+    news: ['id', 'title', 'body'],
+    friends: ['user_id', 'friend_id', 'status'],
+    textures: ['key', 'data']
+  };
+  for (const [t, cols] of Object.entries(REBUILDABLE)) {
+    let broken = null;
+    try { await db.query(`SELECT ${cols.join(', ')} FROM ${t} LIMIT 1`); }
+    catch (e) { broken = `sonde: ${e.code || '?'} ${String(e.message || e).slice(0, 90)}`; }
+    if (!broken) continue;
+    console.warn(`[db] table « ${t} » inutilisable (${broken}) → reconstruction`);
+    try {
+      await db.exec(`DROP TABLE IF EXISTS ${t}`);
+      const create = schemaStatements(db.dialect)
+        .find(sql => sql.startsWith(`CREATE TABLE IF NOT EXISTS ${t} `));
+      if (create) await db.exec(create);
+      const idx = schemaStatements(db.dialect)
+        .find(sql => sql.includes(`ON ${t}(`));
+      if (idx) await db.exec(idx);
+      console.log(`[db] table « ${t} » reconstruite (v3)`);
+    } catch (e) {
+      console.warn(`[db] reconstruction ${t} impossible (sera retentée au boot) :`, e.message);
+    }
+  }
+}
+
 /** Migrations idempotentes : chaque table passe à la forme v3 quelle que soit sa
  *  structure de départ (base v2 avec l'ancienne table `fighters`, déploiement
  *  partiel…). Une colonne déjà présente n'est jamais touchée ; une erreur sur
@@ -175,6 +211,7 @@ export async function migrateColumns(db) {
     ['fighters', 'descr', "TEXT DEFAULT ''", "TEXT DEFAULT ''"],
     ['fighters', 'attack', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
     ['fighters', 'super', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
+    ['fighters', 'power', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
     ['fighters', 'sort', 'INTEGER DEFAULT 0', 'INTEGER DEFAULT 0'],
     // maps
     ['maps', 'name', 'VARCHAR(32)', 'TEXT'],
@@ -251,10 +288,18 @@ async function rebuildMapsIfLegacy(db) {
   } catch (err) { console.warn('[db] reconstruction maps impossible (table conservée) :', err.message); }
 }
 
-/** Sauvegarde complète au boot. */
+/** Sauvegarde complète au boot. Chaque instruction est tolérante aux pannes :
+ *  une instruction qui échoue (table cassée à réparer, déploiement concurrent…)
+ *  n'interrompt JAMAIS le démarrage — verifyTables() répare juste après. */
 export async function runMigrations(db) {
-  for (const sql of schemaStatements(db.dialect)) await db.exec(sql);
+  for (const sql of schemaStatements(db.dialect)) {
+    try { await db.exec(sql); }
+    catch (err) { console.warn('[db] schéma (ignoré) :', String(err.message || err).slice(0, 110)); }
+  }
   await rebuildMapsIfLegacy(db);
   await migrateColumns(db);
+  // Réparation : une table recréable cassée/absente est reconstruite AVANT le
+  // seed (le seed re-remplit news de bienvenue / capacités si nécessaire).
+  await verifyTables(db);
   console.log(`[db] Schéma prêt (${db.dialect})`);
 }

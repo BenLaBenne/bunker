@@ -33,7 +33,9 @@ export const FL = {
   BUSH: 1, DEAD: 2, READY: 4, POISON: 16, LEAP: 32, DASH: 64,
   BURN: 128, SLOW: 256, STUN: 512,
   DOWNED: 1024,     // à terre (seconde vie) : survis 5 s ou tu meurs
-  BLIND: 2048       // aveuglé (grenade flash)
+  BLIND: 2048,      // aveuglé (grenade flash)
+  INVISIBLE: 4096,  // CAMOUFLAGE actif (rendu translucide pour soi/alliés)
+  SHIELD: 8192      // BOUCLIER actif (anneau doré)
 };
 
 const GREN_TYPES = ['smoke', 'flash', 'glue', 'fire'];
@@ -166,6 +168,12 @@ export class Match {
       vx: 0, vy: 0,
       hp: C.hp, mhp: C.hp, dmgMult: 1,
       ammo: C.ammo, ammoT: 0, cd: 0, chg: 0, cubes: 0,
+      // --- POUVOIR de capacité (remplace la super : cooldown + états) ---
+      pwCd: 1.2,                        // petit délai au spawn avant le 1er usage
+      invisT: 0,                        // invisibilité active (CAMOUFLAGE)
+      shield: 0, shieldT: 0,            // bouclier : points absorbés + durée
+      sprintT: 0, sprintMult: 1,        // turbo
+      rageT: 0, rageDmg: 1, rageCd: 1,  // surchauffe
       fx: null,                         // effet en cours {kind, dps, t, from, acc}
       slowT: 0, slowPct: 0, stunT: 0,
       revealT: 0,                       // révélation forcée (tir dans un buisson)
@@ -221,14 +229,18 @@ export class Match {
       u.slowT = Math.max(0, u.slowT - dt);
       u.blindT = Math.max(0, u.blindT - dt);
       u.grenCd = Math.max(0, u.grenCd - dt);
+      // POUVOIRS : cooldown + états temporaires
+      u.pwCd = Math.max(0, u.pwCd - dt);
+      u.invisT = Math.max(0, u.invisT - dt);
+      u.sprintT = Math.max(0, u.sprintT - dt);
+      u.rageT = Math.max(0, u.rageT - dt);
+      if (u.shieldT > 0) { u.shieldT -= dt; if (u.shieldT <= 0) u.shield = 0; }
       if (u.gun) { u.gun.t -= dt; if (u.gun.t <= 0) u.gun = null; }
       if (u.downed) {                         // à terre : immobile, compte à rebours
         u.downT -= dt;
         if (u.downT <= 0.02) this.revive(u);   // epsilon anti-dérive flottante
         continue;
       }
-      if (u.leap) { this.stepLeap(u, dt); continue; }
-      if (u.dash) { this.stepDash(u, dt); continue; }
       if (u.stunT > 0) {                       // étourdi : ne bouge pas
         u.stunT = Math.max(0, u.stunT - dt);
         u.vx = 0; u.vy = 0; u.moved = false;
@@ -238,7 +250,8 @@ export class Match {
       const m = Math.hypot(u.in.mx, u.in.my);
       let dx = 0, dy = 0;
       if (m > 0.05 && u.legs > 0) {            // sans jambes : immobile
-        const spd = u.C.speed * this.legMult(u) * (u.slowT > 0 ? (1 - u.slowPct) : 1);   // ralenti + jambes
+        const spd = u.C.speed * this.legMult(u) * (u.slowT > 0 ? (1 - u.slowPct) : 1) *   // ralenti + jambes
+          (u.sprintT > 0 ? u.sprintMult : 1);                                               // TURBO
         const s = Math.min(1, m) * spd * dt / m;
         dx = u.in.mx * s; dy = u.in.my * s;
         const [nx, ny] = moveCircle(u.x, u.y, dx, dy, CFG.UNIT_R);
@@ -259,17 +272,17 @@ export class Match {
         u.ammoT += dt;
         if (u.ammoT >= u.C.reload) { u.ammo++; u.ammoT = 0; }
       } else u.ammoT = 0;
-      if (u.dash || u.leap || u.stunT > 0) continue;   // rien pendant une super de déplacement ni étourdi
+      if (u.stunT > 0) continue;                        // étourdi : ni tir ni pouvoir
       if (this.M.grenOnly) {
         // GRENADES ONLY : le bouton TIR lance des grenades (cadence propre)
         if (u.in.s && u.grenCd <= 0) this.throwGrenade(u, Math.atan2(u.in.ay, u.in.ax), u.in.ad);
-        if (u.in.g && u.chg >= 1) { u.in.g = 0; this.useSuper(u); }
+        if (u.in.g && u.pwCd <= 0) { u.in.g = 0; this.usePower(u); }
         else if (u.in.g) u.in.g = 0;
         continue;
       }
       if (u.in.s && u.cd <= 0 && u.ammo >= 1) this.fire(u);
-      if (u.in.g && u.chg >= 1) { u.in.g = 0; this.useSuper(u); }
-      else if (u.in.g) u.in.g = 0;   // consommé même si pas chargée
+      if (u.in.g && u.pwCd <= 0) { u.in.g = 0; this.usePower(u); }
+      else if (u.in.g) u.in.g = 0;   // consommé même si pas prêt
     }
 
     // 4) Balles
@@ -341,12 +354,17 @@ export class Match {
     }
   }
 
-  // ---------------- VISION (buissons + fumigènes façon BrawlStars) ----------------
-  /** u est-il visible depuis v ? (camarades toujours, caché révélé à proximité
-   *  ou s'il a tiré récemment ; un fumigène masque la vision à distance) */
+  // ---------------- VISION (buissons + fumigènes + invisibilité façon BrawlStars) ----------------
+  /** u est-il visible depuis v ? (camarades toujours ; caché révélé à proximité
+   *  ou s'il a tiré récemment ; un fumigène masque la vision à distance ;
+   *  CAMOUFLAGE (invisT) rend invisible aux ennemis — très proche ou tirant = révélé) */
   visibleTo(v, u) {
     if (u === v) return true;
     if (this.M.teamSize > 1 && u.team === v.team) return true;
+    if (u.invisT > 0) {
+      if (u.revealT > 0) return true;                 // a tiré → révélé
+      return dist(u, v) <= 120;                       // sinon : visible à bout portant
+    }
     for (const s of this.smokes) {
       if (Math.hypot(u.x - s.x, u.y - s.y) < s.r && dist(u, v) > 150) return false;
     }
@@ -386,7 +404,7 @@ export class Match {
     }
   }
 
-  /** Attaque EFFECTIVE : modifiée par les bras restants + l'arme ramassée. */
+  /** Attaque EFFECTIVE : modifiée par SURCHAUFFE, les bras restants + l'arme ramassée. */
   effAtk(u) {
     const A = u.C.attack;
     // Sans bras : seule une attaque de crise au corps à corps est possible
@@ -396,9 +414,11 @@ export class Match {
         arc: 1.2, dmg: Math.round(A.dmg * CFG.MELEE_NO_ARM_DMG), cd: Math.max(0.5, A.cd), range: CFG.MELEE_NO_ARM_R
       };
     }
-    const armCd = 1 + CFG.ARM_CD_MULT * (2 - u.arms);           // bras en moins = cadence lente
+    const rage = u.rageT > 0;
+    const armCd = (1 + CFG.ARM_CD_MULT * (2 - u.arms)) * (rage ? u.rageCd : 1);  // bras en moins = cadence lente · surchauffe = rapide
     const armRng = 1 - CFG.ARM_RANGE_LOSS * (2 - u.arms);       // …et portée courte
-    const a = { ...A, cd: A.cd * armCd, range: Math.round(A.range * armRng) };
+    const a = { ...A, cd: A.cd * armCd, range: Math.round(A.range * armRng),
+      dmg: rage ? Math.round(A.dmg * u.rageDmg) : A.dmg };
     if (a.radius) a.radius = Math.round(a.radius * armRng);
     if (u.gun) {
       if (u.gun.kind === 'rapid') a.cd *= 0.55;
@@ -419,8 +439,7 @@ export class Match {
       if (this.M.teamSize > 1 && t.team === u.team) continue;      // jamais visé : camarade
       const d = dist(u, t);
       if (d > F.range * 1.1) continue;
-      if (t.inBush && d > CFG.BUSH_REVEAL_R) continue;      // caché dans un buisson
-      if (this.inSmoke(t) && d > 150) continue;             // caché par un fumigène
+      if (!this.visibleTo(u, t)) continue;                  // caché : buisson / fumigène / camouflage
       const to = Math.atan2(t.y - u.y, t.x - u.x);
       const diff = Math.abs(norm(to - aim));
       if (diff > CFG.ASSIST_CONE) continue;
@@ -443,6 +462,7 @@ export class Match {
     const A = this.effAtk(u);
     const aim = u.isBot ? Math.atan2(u.in.ay, u.in.ax) : this.assistAim(u);
     if (u.inBush) u.revealT = CFG.BUSH_FIRE_REVEAL;              // tirer depuis un buisson révèle
+    if (u.invisT > 0) { u.invisT = 0; this.events.push({ e: 'unhide', id: u.id, x: Math.round(u.x), y: Math.round(u.y) }); }
     switch (A.kind) {
       case 'melee': this.meleeFire(u, aim, A); return;
       case 'lob': this.lobFire(u, aim, A); break;
@@ -613,56 +633,49 @@ export class Match {
     }
   }
 
-  // ---------------- SUPERS ----------------
-  useSuper(u) {
-    const S = u.C.super;
+  // ---------------- POUVOIRS (capacités — remplacent les supers) ----------------
+  /** Active le POUVOIR de la capacité si son cooldown est prêt.
+   *  heal : réparation · shield : bouclier · invis : camouflage ·
+   *  sprint : turbo · rage : surchauffe · blink : téléportation. */
+  usePower(u) {
+    const P = u.C.power;
+    if (!P || u.pwCd > 0 || u.downed) return;
     const aim = u.isBot ? Math.atan2(u.in.ay, u.in.ax) : this.assistAim(u);
-    u.chg = 0;
-    if (u.inBush) u.revealT = CFG.BUSH_FIRE_REVEAL;
-    this.events.push({ e: 'super', id: u.id, x: Math.round(u.x), y: Math.round(u.y), a: +aim.toFixed(3), k: S.kind });
-    switch (S.kind) {
-      case 'barrage':
-        for (let i = 0; i < S.pellets; i++) {
-          const off = (i / (S.pellets - 1) - 0.5) * 2 * S.spread + rnd(0.01);
-          this.pushBullet(u, aim + off, S);
-        }
+    u.pwCd = P.cd;
+    const x0 = Math.round(u.x), y0 = Math.round(u.y);
+    switch (P.kind) {
+      case 'heal': {
+        const healed = Math.max(0, Math.round(Math.min(P.amount, u.mhp - u.hp)));
+        u.hp = Math.min(u.mhp, u.hp + P.amount);
+        this.events.push({ e: 'power', id: u.id, k: 'heal', x: x0, y: y0, n: healed });
         break;
-      case 'charge':
-        u.dash = { ang: aim, speed: S.speed, left: S.dist, dmg: S.dmg * u.dmgMult, hit: new Set(), eff: S.effect || null };
+      }
+      case 'shield':
+        u.shield = P.amount; u.shieldT = P.dur;
+        this.events.push({ e: 'power', id: u.id, k: 'shield', x: x0, y: y0, n: P.amount, t: P.dur });
         break;
-      case 'rail':
-        this.bullets.push({
-          id: this.nextId++,
-          x: u.x + Math.cos(aim) * (CFG.UNIT_R + 4), y: u.y + Math.sin(aim) * (CFG.UNIT_R + 4),
-          ang: aim, left: S.range, dmg: S.dmg * u.dmgMult, owner: u.id,
-          kind: 'rail', speed: S.speed, r: S.r, pierce: new Set(), eff: S.effect || null
-        });
+      case 'invis':
+        u.invisT = P.dur;
+        this.events.push({ e: 'power', id: u.id, k: 'invis', x: x0, y: y0, t: P.dur });
         break;
-      case 'lob':
-        u.in.ad = clamp01(u.in.ad);
-        this.lobFireSuper(u, aim, S);
+      case 'sprint':
+        u.sprintT = P.dur; u.sprintMult = P.mult;
+        this.events.push({ e: 'power', id: u.id, k: 'sprint', x: x0, y: y0, t: P.dur });
         break;
-      case 'leap': {
-        const d = Math.max(120, Math.min(S.dist, Math.max(0.3, Math.min(1, u.in.ad)) * S.dist * 1.05));
-        const tx = u.x + Math.cos(aim) * d, ty = u.y + Math.sin(aim) * d;
-        const [lx, ly] = this.freeSpotNear(tx, ty);
-        u.leap = { x0: u.x, y0: u.y, x1: lx, y1: ly, t: 0, dur: 0.5 + d * 0.0006 };
-        this.events.push({ e: 'leap', id: u.id, x0: Math.round(u.x), y0: Math.round(u.y),
-          x1: Math.round(lx), y1: Math.round(ly), d: +u.leap.dur.toFixed(2) });
+      case 'rage':
+        u.rageT = P.dur; u.rageDmg = P.dmgMult; u.rageCd = P.cdMult;
+        this.events.push({ e: 'power', id: u.id, k: 'rage', x: x0, y: y0, t: P.dur });
+        break;
+      case 'blink': {
+        const [bx, by] = this.freeSpotNear(u.x + Math.cos(aim) * P.dist, u.y + Math.sin(aim) * P.dist);
+        u.x = bx; u.y = by;
+        u.vx = 0; u.vy = 0;
+        u.inBush = pointInBush(u.x, u.y);
+        this.events.push({ e: 'power', id: u.id, k: 'blink', x: x0, y: y0,
+          x1: Math.round(bx), y1: Math.round(by) });
         break;
       }
     }
-  }
-
-  lobFireSuper(u, aim, S) {
-    const throwD = Math.max(90, Math.min(S.range, clamp01(u.in.ad) * S.range * 1.06));
-    this.bullets.push({
-      id: this.nextId++,
-      x: u.x + Math.cos(aim) * (CFG.UNIT_R + 2), y: u.y + Math.sin(aim) * (CFG.UNIT_R + 2),
-      ang: aim, left: throwD, dmg: S.dmg * u.dmgMult, owner: u.id,
-      kind: 'lob', speed: S.speed, r: S.r || 15, radius: S.radius,
-      eff: S.effect || null
-    });
   }
 
   /** Trouve une position libre proche (atterrissage du saut). */
@@ -677,61 +690,7 @@ export class Match {
     return [x, y];
   }
 
-  /** Vol du porteur : trajectoire directe (au-dessus des murs), impact à l'arrivée. */
-  stepLeap(u, dt) {
-    const L = u.leap;
-    L.t += dt;
-    const p = Math.min(1, L.t / L.dur);
-    u.x = L.x0 + (L.x1 - L.x0) * p;
-    u.y = L.y0 + (L.y1 - L.y0) * p;
-    u.vx = (L.x1 - L.x0) / L.dur; u.vy = (L.y1 - L.y0) / L.dur;
-    u.inBush = pointInBush(u.x, u.y);
-    if (p >= 1) {
-      u.leap = null;
-      const S = u.C.super;
-      this.events.push({ e: 'boom', x: Math.round(u.x), y: Math.round(u.y), r: S.radius });
-      for (const t of this.units) {
-        if (t.dead || t === u || (this.M.teamSize > 1 && t.team === u.team)) continue;
-        const d = dist(u, t);
-        if (d < S.radius) {
-          this.damage(t, Math.round(S.dmg * u.dmgMult * (1 - 0.4 * (d / S.radius))), u);
-          this.applyEffect(t, S.effect, u);
-        }
-      }
-      for (const c of this.crates) {
-        if (c.hp > 0 && Math.hypot(c.x - u.x, c.y - u.y) < S.radius + CFG.CRATE_R) this.hitCrate(c, S.dmg * u.dmgMult, u);
-      }
-    }
-  }
-
-  /** Charge : fonce, frappe les ennemis traversés, détruit les caisses. */
-  stepDash(u, dt) {
-    const D = u.dash;
-    const step = Math.min(D.left, D.speed * dt);
-    const [nx, ny] = moveCircle(u.x, u.y, Math.cos(D.ang) * step, Math.sin(D.ang) * step, CFG.UNIT_R);
-    const moved = Math.hypot(nx - u.x, ny - u.y);
-    D.left -= moved;
-    u.x = nx; u.y = ny;
-    u.vx = Math.cos(D.ang) * D.speed; u.vy = Math.sin(D.ang) * D.speed;
-    u.inBush = pointInBush(u.x, u.y);
-    for (const t of this.units) {
-      if (t.dead || t.id === u.id || D.hit.has(t.id)) continue;
-      if (this.M.teamSize > 1 && t.team === u.team) continue;
-      if (dist(u, t) < CFG.HIT_R + 16) {
-        D.hit.add(t.id);
-        this.damage(t, Math.round(D.dmg), u);
-        this.applyEffect(t, D.eff, u);
-      }
-    }
-    for (const c of this.crates) {
-      if (c.hp > 0 && Math.hypot(c.x - u.x, c.y - u.y) < CFG.CRATE_R + CFG.UNIT_R + 4) {
-        this.hitCrate(c, D.dmg, u);
-        D.left = 0;                              // la charge s'arrête sur une caisse
-      }
-    }
-    if (moved < step * 0.5) D.left = 0;          // mur → stop
-    if (D.left <= 0) u.dash = null;
-  }
+  /** Téléportation du pouvoir BLINK : réapparition instantanée (pas de vol). */
 
   // ---------------- EFFETS SPÉCIAUX (poison / brûlure / ralenti / étourdi) ----------------
   applyEffect(victim, eff, attacker) {
@@ -767,7 +726,6 @@ export class Match {
       if (amount > 0) {
         if (from) {
           from.dmgDealt += Math.min(amount, u.hp + amount);
-          from.chg = Math.min(1, from.chg + amount / from.C.super.charge);
         }
         this.events.push({ e: 'hit', x: Math.round(u.x), y: Math.round(u.y), d: amount,
           v: u.id, k: from ? from.id : 0, p: P.kind === 'poison' ? 1 : 2 });
@@ -886,12 +844,25 @@ export class Match {
     if (victim.safeT > 0) return;                       // protection après relevage
     // Jamais de dégâts entre camarades
     if (attacker && attacker !== victim && this.M.teamSize > 1 && attacker.team === victim.team) return;
+    // BOUCLIER : absorbe d'abord (affiché comme hit normal, PV intacts)
+    if (victim.shield > 0) {
+      const absorbed = Math.min(victim.shield, amount);
+      victim.shield -= absorbed;
+      amount -= absorbed;
+      if (amount <= 0) {
+        this.events.push({ e: 'hit', x: Math.round(victim.x), y: Math.round(victim.y), d: Math.min(9999, absorbed),
+          v: victim.id, k: attacker ? attacker.id : 0, sh: 1 });
+        return;
+      }
+      this.events.push({ e: 'hit', x: Math.round(victim.x), y: Math.round(victim.y), d: Math.min(9999, absorbed),
+        v: victim.id, k: attacker ? attacker.id : 0, sh: 1 });
+    }
     victim.hp -= amount;
     victim.lastDmgT = this.time;
+    victim.lastHitBy = attacker ? attacker.id : victim.lastHitBy;
     if (attacker && attacker !== victim && !attacker.dead) {
       victim.lastHitBy = attacker.id;
       attacker.dmgDealt += Math.min(amount, victim.hp + amount);
-      attacker.chg = Math.min(1, attacker.chg + amount / attacker.C.super.charge);
     }
     this.events.push({ e: 'hit', x: Math.round(victim.x), y: Math.round(victim.y), d: amount,
       v: victim.id, k: attacker ? attacker.id : 0 });
@@ -909,6 +880,10 @@ export class Match {
       victim.lastHitBy = attacker && attacker !== victim ? attacker.id : (victim.lastHitBy || 0);
       victim.fx = null; victim.slowT = 0; victim.stunT = 0;
       victim.dash = null; victim.leap = null;
+      // POUVOIRS : tous les états actifs tombent à terre
+      victim.invisT = 0; victim.shield = 0; victim.shieldT = 0;
+      victim.sprintT = 0; victim.sprintMult = 1; victim.rageT = 0;
+      victim.rageDmg = 1; victim.rageCd = 1;
       // Lâche ses cubes dès la mise à terre
       for (let i = 0; i < victim.cubes; i++) this.cubes.push({ x: victim.x + rnd(36), y: victim.y + rnd(36) });
       victim.cubes = 0;
@@ -939,6 +914,7 @@ export class Match {
     u.hp = Math.max(1, Math.round(u.mhp * CFG.REVIVE_HP_PCT));
     u.safeT = CFG.REVIVE_SAFE_S;
     u.arms = 2; u.legs = 2; u.limbStage = 0;      // relevé : membres récupérés
+    u.pwCd = 0;                                   // pouvoir re-prêt au relevage
     this.events.push({ e: 'revive', id: u.id, x: Math.round(u.x), y: Math.round(u.y) });
   }
 
@@ -1072,12 +1048,14 @@ export class Match {
       if (blinded && viewer !== u && !(this.M.teamSize > 1 && u.team === viewer.team)) {
         continue;                                            // aveuglé : ne voit presque rien
       }
-      const flags = (u.inBush ? FL.BUSH : 0) | (u.chg >= 1 ? FL.READY : 0) |
+      const flags = (u.inBush ? FL.BUSH : 0) |
+        (u.pwCd <= 0 ? FL.READY : 0) |
         (u.fx && u.fx.kind === 'poison' && u.fx.t > 0 ? FL.POISON : 0) |
         (u.fx && u.fx.kind === 'burn' && u.fx.t > 0 ? FL.BURN : 0) |
         (u.slowT > 0 ? FL.SLOW : 0) | (u.stunT > 0 ? FL.STUN : 0) |
         (u.leap ? FL.LEAP : 0) | (u.dash ? FL.DASH : 0) |
-        (u.downed ? FL.DOWNED : 0) | (u.blindT > 0 ? FL.BLIND : 0);
+        (u.downed ? FL.DOWNED : 0) | (u.blindT > 0 ? FL.BLIND : 0) |
+        (u.invisT > 0 ? FL.INVISIBLE : 0) | (u.shield > 0 ? FL.SHIELD : 0);
       p.push([
         u.id,
         Math.round(u.x), Math.round(u.y),
@@ -1085,12 +1063,14 @@ export class Match {
         Math.round(u.hp), Math.round(u.mhp),
         flags,
         u.cubes,
-        Math.round(u.chg * 100),
+        // [8] progression du POUVOIR : 100 = prêt (0..100)
+        Math.round(u.pwCd <= 0 ? 100 : Math.max(0, Math.min(99, 100 * (1 - u.pwCd / Math.max(0.1, u.C.power ? u.C.power.cd : 1))))),
         u.ammo, Math.round(u.cd * 100), Math.round(u.ammoT * 100),
         u.kills, u.team,
         u.arms * 4 + u.legs,                  // [14] membres (bras×4 + jambes)
         u.gun ? (GUN_IDX[u.gun.kind] || 0) : 0, // [15] arme ramassée
-        u.downed ? Math.ceil(u.downT * 10) / 10 : 0 // [16] chrono à terre
+        u.downed ? Math.ceil(u.downT * 10) / 10 : 0, // [16] chrono à terre
+        u.shield > 0 ? Math.round(u.shield) : 0       // [17] bouclier restant
       ]);
     }
     const b = this.bullets.map(x => [x.id, Math.round(x.x), Math.round(x.y),

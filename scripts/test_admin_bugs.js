@@ -76,8 +76,7 @@ console.log('=== FIX 2 : POST capacité (ids réels saisis par un admin) ===');
 const payload = (id) => ({
   id, name: 'GUNNER', role: 'Test', trophies: 0, color: '#ff6ea0',
   hp: 3400, speed: 220, ammo: 3, reload: 1.5, scale: 1, descr: 'test',
-  attack: { kind: 'single', name: 'Attaque', dmg: 520, pellets: 1, spread: 0.05, speed: 860, range: 620, cd: 0.45, r: 12, radius: 95, arc: 1.3 },
-  super: { kind: 'barrage', name: 'SUPER', dmg: 500, pellets: 7, spread: 0.18, speed: 950, range: 660, r: 12, dist: 420, radius: 160, charge: 6000, descr: '' }
+  power: { kind: 'invis', name: 'VOILE TEST', cd: 15, dur: 4, desc: 'test' }
 });
 for (const [id, expected] of [['gunner_2', 'gunner_2'], ['Gunner-2', 'gunner_2'], ['le tank', 'le_tank'],
                               ['É-clair', 'e_clair'], ['  SNIPER  ', 'sniper']]) {
@@ -87,11 +86,11 @@ for (const [id, expected] of [['gunner_2', 'gunner_2'], ['Gunner-2', 'gunner_2']
 }
 const bad = await upsertCapacity(db, payload(''));
 check('id vide → BAD_ID (code précis)', bad.error === 'BAD_ID', bad.error);
-const noAtk = await upsertCapacity(db, { ...payload('x2'), name: 'XY', attack: { kind: 'wrong' } });
-check('attack invalide → BAD_ATTACK', noAtk.error === 'BAD_ATTACK', noAtk.error);
+const noAtk = await upsertCapacity(db, { ...payload('x2'), name: 'XY', power: { kind: 'wrong' } });
+check('power invalide → BAD_POWER', noAtk.error === 'BAD_POWER', noAtk.error);
 
 const roster = await loadCapacities(db);
-check('roster rechargé avec les ajouts (6 seed + 4 ajouts)', roster.length === 10,
+check('roster rechargé avec les ajouts (7 seed + 4 ajouts)', roster.length === 11,
   roster.map(f => f.id).join(', '));
 
 console.log(fails === 0 ? '\nTOUS LES CORRECTIFS VERIFIES' : `\n${fails} ÉCHEC(S)`);

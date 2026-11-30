@@ -15,7 +15,8 @@ const AIM_SNAP = 0.26;   // cône d'assistance unifié (affiché = tiré)
 // Bits de flags du snapshot (miroir de Match.FL)
 const FL_BUSH = 1, FL_READY = 4, FL_POISON = 16, FL_LEAP = 32, FL_DASH = 64,
       FL_BURN = 128, FL_SLOW = 256, FL_STUN = 512,
-      FL_DOWNED = 1024, FL_BLIND = 2048;
+      FL_DOWNED = 1024, FL_BLIND = 2048,
+      FL_INVIS = 4096, FL_SHIELD = 8192;
 
 const GREN_NAMES = { smoke: 'FUMIGÈNES', flash: 'FLASH', glue: 'GLUE', fire: 'FEU' };
 const GUN_NAMES = ['', 'MITRAILLETTE', 'CANON LOURD', 'FUSIL LONG'];
@@ -62,7 +63,7 @@ export class GameScene {
   }
 
   start(msg) {
-    this.cfg = msg.cfg;
+    this.cfg = msg.cfg || {};   // constantes serveur (zone, portée grenades…)
     this.roster = msg.roster;
     this.youId = msg.you.id;
     this.modeInfo = msg.mode || { key: '1v1', label: '1v1', teamSize: 1,
@@ -74,7 +75,7 @@ export class GameScene {
     this.fightersById = new Map((msg.capacities || []).map(f => [f.id, f]));
     this.myF = this.fightersById.get(msg.you.cap) || this.fightersById.get('fusion') ||
       { attack: { kind: 'single', spread: 0.05, range: 620, speed: 860, radius: 0 },
-        super: { kind: 'barrage', spread: 0.18, range: 640, radius: 0 }, speed: 220 };
+        power: null, speed: 220 };
 
     this.crates = msg.map.crates.map(c => ({ id: c.id, x: c.x, y: c.y, hp: 1200 }));
     setCollisionMap(msg.map, this.crates, 26);
@@ -230,7 +231,7 @@ export class GameScene {
     // Aveuglement (grenade flash)
     if (s.bl !== undefined) this.blindT = s.bl;
     // Zone : countdown puis fermeture
-    if ((this.cfg.zoneStartS || 0) > 0) {
+    if (this.cfg && (this.cfg.zoneStartS || 0) > 0) {
       if (this.matchT < this.cfg.zoneStartS) {
         const left = Math.ceil(this.cfg.zoneStartS - this.matchT);
         this.hud.setZone(String(left) + 's', left <= 10);
@@ -261,6 +262,29 @@ export class GameScene {
           this.leapAnims.set(e.id, { x0: e.x0, y0: e.y0, x1: e.x1, y1: e.y1, t: 0, d: Math.max(0.1, e.d) });
           this.fx.ring(e.x0, e.y0, 70, 0xff9d2e, 0.3);
           if (e.id === this.youId) sfx.play('super');
+          break;
+        }
+        // POUVOIRS (capacités) : réparation, bouclier, camouflage, turbo, surchauffe, blink
+        case 'power': {
+          const mine = e.id === this.youId;
+          const PW_COLORS = { heal: 0x5ede6b, shield: 0xffd23e, invis: 0x8f9bff,
+            sprint: 0x5ede6b, rage: 0xff7a1e, blink: 0xc46bff };
+          const col = PW_COLORS[e.k] || 0xffffff;
+          if (e.k === 'blink') {
+            this.fx.ring(e.x, e.y, 80, col, 0.3);
+            this.fx.ring(e.x1, e.y1, 80, col, 0.35);
+            this.fx.burst(e.x, e.y, 8, col, 190, 6, 0.3);
+            this.fx.burst(e.x1, e.y1, 10, col, 200, 6, 0.35);
+          } else {
+            this.fx.ring(e.x, e.y, e.k === 'shield' ? 95 : 78, col, 0.45);
+            if (mine) this.fx.burst(e.x, e.y, 10, col, 170, 6, 0.4);
+            if (mine && e.k === 'heal') this.fx.dmg(e.x, e.y - 40, '+' + (e.n || 0), 0x5ede6b, true);
+          }
+          if (mine) sfx.play('cube');
+          break;
+        }
+        case 'unhide': {
+          this.fx.burst(e.x, e.y, 7, 0xaeb6c4, 150, 5, 0.3);
           break;
         }
         case 'hit': {
@@ -640,7 +664,7 @@ export class GameScene {
   consumePulses(c) {
     for (const p of c.takePulses()) {
       if (this.dead || this.downed) break;
-      const A = this.myF.attack, S = this.myF.super;
+      const A = this.myF.attack;
       if (p.kind === 'gren') {
         // Lancer de grenade : tap = auto-visé, glisser = viser la distance
         const total = this.myGren.smoke + this.myGren.flash + this.myGren.glue + this.myGren.fire;
@@ -689,22 +713,15 @@ export class GameScene {
         this._firePulse = { left: 3, ang, ad: clamp01(ad ?? 0.55) };
         this.aimShowT = 0.3;
       } else {
+        // POUVOIR de capacité : prêt → activation directe (la visée servira au BLINK)
         if (this.self.chg < 1) continue;
-        let ang = p.ang, ad = p.dist;
-        if (ang === null) {
+        let ang = p.ang;
+        if (ang === null || ang === undefined) {
           const t = this.autoTarget();
-          if (t) {
-            ang = t.aim;
-            const rr = S.range || S.dist || 400;
-            ad = (S.kind === 'lob' || S.kind === 'leap')
-              ? clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / rr) : ad;
-          } else ang = this.self.ang;
-        } else {
-          const t = this.coneAssist(ang, AIM_SNAP);
-          if (t) ang = t.aim;
+          ang = t ? t.aim : this.self.ang;
         }
-        this._superPulse = { ang, ad: clamp01(ad ?? 0.55) };
-        this.aimShowT = 0.3;
+        this._superPulse = { ang, ad: clamp01(p.dist ?? 0.55) };
+        this.aimShowT = 0.25;
       }
     }
   }
@@ -715,14 +732,20 @@ export class GameScene {
     return (this.myF.attack.range || 600) * armRng;
   }
 
-  /** Forme de l'indicateur selon la capacité + l'état (attaque ou super). */
+  /** Forme de l'indicateur : POUVOIR (cercle) ou attaque (selon la capacité). */
   aimOpts(superMode, dist) {
     const F = this.myF;
-    // GRENADES ONLY (hors super) : l'attaque est un lancer de grenade
-    if (!superMode && this.modeInfo.grenOnly) {
+    if (superMode) {
+      // POUVOIR : cercle simple — pour BLINK le cercle montre la distance de téléport
+      const P = F.power;
+      if (P && P.kind === 'blink') return { shape: 'circle', spread: 0, range: P.dist || 380, dist, radius: 40 };
+      return { shape: 'circle', spread: 0, range: 140, dist: 1, radius: 26 };
+    }
+    // GRENADES ONLY : l'attaque est un lancer de grenade
+    if (this.modeInfo.grenOnly) {
       return { shape: 'circle', spread: 0, range: this.cfg.grenRange || 520, dist, radius: 40, gren: true };
     }
-    const W = superMode ? F.super : F.attack;
+    const W = F.attack;
     const kind = W.kind || 'single';
     const armRng = 1 - 0.15 * (2 - this.selfArms);
     const gunIdx = this._gunIdx || 0;
@@ -802,6 +825,7 @@ export class GameScene {
         poisoned: !!(row[6] & FL_POISON), burned: !!(row[6] & FL_BURN),
         slowed: !!(row[6] & FL_SLOW), stun: !!(row[6] & FL_STUN),
         downed: !!(row[6] & FL_DOWNED), blind: !!(row[6] & FL_BLIND),
+        invis: !!(row[6] & FL_INVIS), shield: (row[17] || 0),
         leapH, kills: row[12] || 0
       });
     }

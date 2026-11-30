@@ -1,7 +1,7 @@
 // src/ui/Admin.js — Panneau ADMIN (visible uniquement pour is_admin = 1) OXIDE v2 :
 //  · Onglet UTILISATEURS : liste, ban/unban, promotion/retrait admin, trophées ;
-//  · Onglet CAPACITÉS : création / modification / suppression (TOUT est
-//    modifiable : PV, vitesse, attaque, super, effets spéciaux…) ;
+//  · Onglet CAPACITÉS : création / modification / suppression (stats + POUVOIR
+//    spécial : invisibilité, bouclier, réparation, turbo, surchauffe, blink) ;
 //  · Onglet CARTES : liste, publication, suppression + éditeur de map intégré
 //    (murs, buissons, caisses — SYMÉTRIE 4 voies, ANNULER, modèle Bunker) ;
 //  · Onglet TEXTURES : TOUTES les textures modifiables — teinte (color picker)
@@ -17,17 +17,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WORLD = 2400;
 
-const ATK_KINDS = [
-  ['single', 'Tir simple'], ['shotgun', 'Fusil à pompe'], ['darts', 'Dards'],
-  ['lob', 'Grenade lobée'], ['melee', 'Mêlée']
-];
-const SUP_KINDS = [
-  ['barrage', 'Barrage'], ['charge', 'Charge (dash)'], ['rail', 'Railgun'],
-  ['lob', 'Bombe lobée'], ['leap', 'Saut de choc']
-];
-const FX_KINDS = [
-  ['', 'Aucun effet'], ['poison', 'Poison (dps)'], ['burn', 'Brûlure (dps)'],
-  ['slow', 'Ralentissement (%)'], ['stun', 'Étourdissement']
+const POWER_KINDS = [
+  ['heal', 'RÉPARATION (soigne X PV)'], ['shield', 'BOUCLIER (absorbe X dégâts)'],
+  ['invis', 'INVISIBILITÉ (invisible X s)'], ['sprint', 'TURBO (vitesse ×N)'],
+  ['rage', 'SURCHAUFFE (dégâts ×N, cadence ×N)'], ['blink', 'TÉLÉPORTATION (X px)']
 ];
 
 export class Admin {
@@ -167,7 +160,7 @@ export class Admin {
       this.caps = capacities;
       box.innerHTML = `
         <div class="admin-actions"><button class="mini-btn primary" data-act="new">+ NOUVELLE CAPACITÉ</button>
-        <span class="footnote">Une capacité peut TOUT modifier — appliqué aux prochaines parties.</span></div>
+        <span class="footnote">Une capacité = stats + POUVOIR spécial (l'attaque est la même pour tous).</span></div>
         ${capacities.map(c => `
         <div class="fighter-card unlocked" style="--fc:${esc(c.color || '#3adcd4')}" data-id="${esc(c.id)}">
           <div class="fc-head"><i class="fc-dot"></i><b>${esc(c.name)}</b>
@@ -180,8 +173,8 @@ export class Admin {
             <div><span>PV</span><b>${c.hp}</b></div>
             <div><span>VITESSE</span><b>${c.speed}</b></div>
             <div><span>MUNITIONS</span><b>${c.ammo}</b></div>
-            <div><span>ATTAQUE</span><b>${esc(c.attack?.kind || '?')} ${c.attack?.dmg || 0}</b></div>
-            <div><span>SUPER</span><b>${esc(c.super?.kind || '?')}</b></div>
+            <div><span>POUVOIR</span><b>⚡ ${esc(c.power?.name || c.power?.kind || '?')}</b></div>
+            <div><span>COOLDOWN</span><b>${c.power?.cd ?? '?'} s</b></div>
             <div><span>DÉBLOCAGE</span><b>${c.trophies} 🏆</b></div>
           </div>
         </div>`).join('')}`;
@@ -195,13 +188,15 @@ export class Admin {
     if (act === 'new') {
       this.formOpen = { id: '', name: 'NOUVELLE', role: 'Personnalisée', trophies: 0, color: '#ff7a1e',
         hp: 3400, speed: 220, ammo: 3, reload: 1.5, scale: 1, descr: '',
-        attack: { kind: 'single', name: 'Attaque', dmg: 520, pellets: 1, spread: 0.05, speed: 860, range: 620, cd: 0.45, r: 12, radius: 95, arc: 1.3 },
-        super: { kind: 'barrage', name: 'SUPER', dmg: 500, pellets: 7, spread: 0.18, speed: 950, range: 660, r: 12, dist: 420, radius: 160, charge: 6000, descr: '' } };
+        power: { kind: 'shield', name: 'BOUCLIER', cd: 14, amount: 2400, dur: 5,
+          mult: 1.5, dmgMult: 1.4, cdMult: 0.6, dist: 380, desc: '' } };
       this.renderCapForm();
     } else if (act === 'edit') {
       const c = (this.caps || []).find(x => x.id === btn.dataset.id);
       if (!c) return;
-      this.formOpen = { ...c, descr: c.descr || c.desc || '', attack: { ...c.attack }, super: { ...c.super } };
+      this.formOpen = { ...c, descr: c.descr || c.desc || '',
+        power: { kind: 'heal', cd: 14, amount: 1800, dur: 4, mult: 1.55, dmgMult: 1.45,
+          cdMult: 0.6, dist: 380, name: '', desc: '', ...(c.power || {}) } };
       this.renderCapForm();
     } else if (act === 'del') {
       if (!confirm(`Supprimer la capacité « ${btn.dataset.id} » ? Les joueurs qui l'avaient choisie repasseront à la première capacité.`)) return;
@@ -221,41 +216,10 @@ export class Admin {
       <input id="${id}" type="${type}" value="${esc(value)}" step="${step}"></label>`;
   }
 
-  /** Bloc EFFET SPÉCIAL (poison / brûlure / ralenti / étourdi) pour l'attaque
-   *  ou la super. p = préfixe d'id ('a' attaque, 's' super). */
-  effectFields(p, eff) {
-    const kind = eff ? String(eff.kind || '') : '';
-    return `
-      <h3>EFFET SPÉCIAL ${p === 'a' ? 'ATTAQUE' : 'SUPER'}</h3>
-      <div class="fgrid">
-        <label class="frow"><span>Type d'effet</span>
-          <select id="af-${p}-fx">${FX_KINDS.map(([v, l]) => `<option value="${v}" ${kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        ${this.field('Dégâts/s (poison, brûlure)', `af-${p}-fxdps`, eff && eff.dps != null ? eff.dps : 110)}
-        ${this.field('Puissance % (ralenti)', `af-${p}-fxpct`, eff && eff.pct != null ? eff.pct : 0.4, 'number', '0.05')}
-        ${this.field('Durée (s)', `af-${p}-fxdur`, eff && eff.dur != null ? eff.dur : 3, 'number', '0.5')}
-      </div>`;
-  }
-
-  collectEffect(p) {
-    const kind = document.getElementById(`af-${p}-fx`).value;
-    if (!kind) return null;
-    const eff = { kind };
-    if (kind === 'poison' || kind === 'burn') {
-      eff.dps = this.num(`af-${p}-fxdps`, 110);
-      eff.dur = this.num(`af-${p}-fxdur`, 3);
-    } else if (kind === 'slow') {
-      eff.pct = this.num(`af-${p}-fxpct`, 0.4);
-      eff.dur = this.num(`af-${p}-fxdur`, 2);
-    } else if (kind === 'stun') {
-      eff.dur = this.num(`af-${p}-fxdur`, 0.7);
-    }
-    return eff;
-  }
-
   renderCapForm() {
     const f = this.formOpen;
     const box = this.el.caps;
-    const A = f.attack, S = f.super;
+    const P = f.power || {};
     box.innerHTML = `
       <form id="af-form" class="card admin-form">
         <h2>${f.id ? 'MODIFIER : ' + esc(f.name) : 'NOUVELLE CAPACITÉ'}</h2>
@@ -273,42 +237,23 @@ export class Admin {
           ${this.field('Recharge (s)', 'af-reload', f.reload, 'number', '0.1')}
           ${this.field('Échelle', 'af-scale', f.scale, 'number', '0.02')}
         </div>
-        <label class="frow wide"><span>Description</span>
+        <label class="frow wide"><span>Description (route des Trophées)</span>
           <textarea id="af-descr" rows="2">${esc(f.descr || '')}</textarea></label>
-        <h3>ATTAQUE</h3>
+        <h3>POUVOIR SPÉCIAL (le bouton jaune en jeu — l'attaque est la même pour tous)</h3>
         <div class="fgrid">
-          <label class="frow"><span>Type</span>
-            <select id="af-akind">${ATK_KINDS.map(([v, l]) => `<option value="${v}" ${A.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-          ${this.field('Nom', 'af-aname', A.name, 'text')}
-          ${this.field('Dégâts', 'af-admg', A.dmg)}
-          ${this.field('Plombs', 'af-apellets', A.pellets ?? 1)}
-          ${this.field('Dispersion', 'af-aspread', A.spread ?? 0.05, 'number', '0.01')}
-          ${this.field('Vitesse balle', 'af-aspeed', A.speed)}
-          ${this.field('Portée', 'af-arange', A.range)}
-          ${this.field('Cadence (s)', 'af-acd', A.cd, 'number', '0.05')}
-          ${this.field('Rayon balle', 'af-ar', A.r ?? 12)}
-          ${this.field('Rayon zone (lob/mêlée)', 'af-aradius', A.radius ?? 95)}
-          ${this.field('Arc (mêlée, rad)', 'af-aarc', A.arc ?? 1.3, 'number', '0.1')}
+          <label class="frow"><span>Type de pouvoir</span>
+            <select id="af-pkind">${POWER_KINDS.map(([v, l]) => `<option value="${v}" ${P.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          ${this.field('Nom du pouvoir (bouton en jeu)', 'af-pname', P.name || '', 'text')}
+          ${this.field('Cooldown (s)', 'af-pcd', P.cd ?? 14, 'number', '0.5')}
+          ${this.field('Montant (réparation / bouclier)', 'af-pamount', P.amount ?? 1800)}
+          ${this.field('Durée (s) — bouclier / invisibilité / turbo / surchauffe', 'af-pdur', P.dur ?? 4, 'number', '0.5')}
+          ${this.field('Vitesse ×N (turbo)', 'af-pmult', P.mult ?? 1.55, 'number', '0.05')}
+          ${this.field('Dégâts ×N (surchauffe)', 'af-pdmg', P.dmgMult ?? 1.45, 'number', '0.05')}
+          ${this.field('Cadence ×N (surchauffe)', 'af-pcdmult', P.cdMult ?? 0.6, 'number', '0.05')}
+          ${this.field('Distance (téléportation, px)', 'af-pdist', P.dist ?? 380)}
         </div>
-        ${this.effectFields('a', A.effect || null)}
-        <h3>SUPER</h3>
-        <div class="fgrid">
-          <label class="frow"><span>Type</span>
-            <select id="af-skind">${SUP_KINDS.map(([v, l]) => `<option value="${v}" ${S.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-          ${this.field('Nom', 'af-sname', S.name, 'text')}
-          ${this.field('Dégâts', 'af-sdmg', S.dmg)}
-          ${this.field('Plombs', 'af-spellets', S.pellets ?? 7)}
-          ${this.field('Dispersion', 'af-sspread', S.spread ?? 0.18, 'number', '0.01')}
-          ${this.field('Vitesse', 'af-sspeed', S.speed)}
-          ${this.field('Portée', 'af-srange', S.range)}
-          ${this.field('Rayon balle', 'af-sr', S.r ?? 12)}
-          ${this.field('Distance (charge/saut)', 'af-sdist', S.dist ?? 420)}
-          ${this.field('Rayon zone (lob/saut)', 'af-sradius', S.radius ?? 160)}
-          ${this.field('Charge requise (dégâts)', 'af-scharge', S.charge)}
-        </div>
-        ${this.effectFields('s', S.effect || null)}
-        <label class="frow wide"><span>Description de la super</span>
-          <textarea id="af-sdescr" rows="2">${esc(S.descr || S.desc || '')}</textarea></label>
+        <label class="frow wide"><span>Description du pouvoir</span>
+          <textarea id="af-pdesc" rows="2">${esc(P.desc || '')}</textarea></label>
         <div class="admin-actions">
           <button type="submit" class="mini-btn primary">ENREGISTRER</button>
           <button type="button" class="mini-btn" data-act="cancel">ANNULER</button>
@@ -346,34 +291,18 @@ export class Admin {
       reload: this.num('af-reload', 1.5),
       scale: this.num('af-scale', 1),
       descr: document.getElementById('af-descr').value,
-      attack: {
-        kind: document.getElementById('af-akind').value,
-        name: document.getElementById('af-aname').value,
-        dmg: this.num('af-admg', 500),
-        pellets: this.num('af-apellets', 1),
-        spread: this.num('af-aspread', 0.05),
-        speed: this.num('af-aspeed', 860),
-        range: this.num('af-arange', 620),
-        cd: this.num('af-acd', 0.45),
-        r: this.num('af-ar', 12),
-        radius: this.num('af-aradius', 95),
-        arc: this.num('af-aarc', 1.3),
-        effect: this.collectEffect('a')
-      },
-      super: {
-        kind: document.getElementById('af-skind').value,
-        name: document.getElementById('af-sname').value,
-        dmg: this.num('af-sdmg', 600),
-        pellets: this.num('af-spellets', 7),
-        spread: this.num('af-sspread', 0.18),
-        speed: this.num('af-sspeed', 950),
-        range: this.num('af-srange', 660),
-        r: this.num('af-sr', 12),
-        dist: this.num('af-sdist', 420),
-        radius: this.num('af-sradius', 160),
-        charge: this.num('af-scharge', 6000),
-        descr: document.getElementById('af-sdescr').value,
-        effect: this.collectEffect('s')
+      // POUVOIR spécial (le serveur ne garde que les champs utiles au kind choisi)
+      power: {
+        kind: document.getElementById('af-pkind').value,
+        name: document.getElementById('af-pname').value,
+        cd: this.num('af-pcd', 14),
+        amount: this.num('af-pamount', 1800),
+        dur: this.num('af-pdur', 4),
+        mult: this.num('af-pmult', 1.55),
+        dmgMult: this.num('af-pdmg', 1.45),
+        cdMult: this.num('af-pcdmult', 0.6),
+        dist: this.num('af-pdist', 380),
+        desc: document.getElementById('af-pdesc').value
       }
     };
     // Même slugification que le serveur (accents → nuls, espaces/tirets → '_')
@@ -387,8 +316,7 @@ export class Admin {
     const MSG = {
       BAD_ID: 'ID invalide : 2 à 16 caractères (lettres, chiffres, _)',
       BAD_NAME: 'Nom de la capacité requis',
-      BAD_ATTACK: 'Attaque invalide — vérifie son type',
-      BAD_SUPER: 'Super invalide — vérifie son type',
+      BAD_POWER: 'Pouvoir invalide — vérifie son type',
       BAD_CAPACITY: 'Capacité incomplète — vérifie les champs'
     };
     try {

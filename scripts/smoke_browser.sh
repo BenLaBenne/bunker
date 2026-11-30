@@ -57,7 +57,7 @@ agent-browser screenshot "/tmp/smoke_admin_users_${MODE}.png"
 # ---- Onglet capacités : liste + formulaire ----
 agent-browser eval "window.ui.click('atab-caps')"
 agent-browser wait 900
-chk "$(agent-browser eval "document.querySelectorAll('#admin-caps .fighter-card').length === 6")" "6 capacités listées"
+chk "$(agent-browser eval "document.querySelectorAll('#admin-caps .fighter-card').length === 7")" "7 capacités listées"
 agent-browser eval "window.ui.qs(\"#admin-caps [data-act='new']\")"
 agent-browser wait 700
 chk "$(agent-browser eval "!!document.getElementById('af-form')")" "formulaire nouvelle capacité ouvert"

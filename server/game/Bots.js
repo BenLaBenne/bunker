@@ -39,8 +39,7 @@ function visibleEnemy(match, u) {
     if (match.M.teamSize > 1 && t.team === u.team) continue;   // camarades : jamais des cibles
     const d = Math.hypot(t.x - u.x, t.y - u.y);
     if (d > D.aggro * 1.2) continue;
-    if (t.inBush && d > CFG.BUSH_REVEAL_R + 40) continue;
-    if (match.inSmoke(t) && d > 150) continue;                 // caché par un fumigène
+    if (!match.visibleTo(u, t)) continue;                      // caché : buisson / fumigène / camouflage
     if (u.C.attack.kind !== 'lob' && !losClear(u.x, u.y, t.x, t.y)) continue;
     if (d < bd) { bd = d; best = t; }
   }
@@ -239,21 +238,25 @@ export const Bots = {
       }
     }
 
-    // Super à bon escient selon la capacité
-    if (u.chg >= 1) this.trySuper(match, u, enemy, d);
+    // POUVOIR à bon escient selon la capacité
+    if (u.pwCd <= 0) this.tryPower(match, u, enemy, d);
   },
 
-  trySuper(match, u, enemy, d) {
-    const S = u.C.super;
+  /** Usage du POUVOIR de la capacité selon la situation. */
+  tryPower(match, u, enemy, d) {
+    const P = u.C.power;
+    if (!P) return;
+    const lowHp = u.hp < u.mhp * 0.55;
     const a = Math.atan2(enemy.y - u.y, enemy.x - u.x);
-    u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
-    u.in.ad = Math.max(0.25, Math.min(1, d / Math.max(1, S.range || S.dist || 400)));
-    switch (S.kind) {
-      case 'charge': if (d < 380 && d > 90) u.in.g = 1; break;
-      case 'leap': if (d < 400 && d > 110) u.in.g = 1; break;
-      case 'rail': if (d < S.range * 0.9 && losClear(u.x, u.y, enemy.x, enemy.y)) u.in.g = 1; break;
-      case 'barrage': if (d < S.range) u.in.g = 1; break;
-      case 'lob': if (d < S.range) u.in.g = 1; break;
+    switch (P.kind) {
+      case 'heal': if (lowHp) u.in.g = 1; break;
+      case 'shield': if (d < 520 || lowHp) u.in.g = 1; break;
+      case 'invis': if (lowHp || d < 260) u.in.g = 1; break;      // fuite ou approche furtive
+      case 'sprint': if (d > 260 || lowHp) u.in.g = 1; break;
+      case 'rage': if (d < u.C.attack.range * 0.95) u.in.g = 1; break;
+      case 'blink':
+        if (lowHp && d < 220) { u.in.ax = Math.cos(a + Math.PI); u.in.ay = Math.sin(a + Math.PI); u.in.g = 1; break; }  // blink de fuite
+        if (d > 240 && d < P.dist) u.in.g = 1; break;             // blink d'engagement
     }
   }
 };

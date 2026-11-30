@@ -198,6 +198,8 @@ export class Menu {
     const caps = data.capacities.slice().sort((a, b) => a.trophies - b.trophies);
     const maxTr = Math.max(...caps.map(c => c.trophies), data.trophies, 100);
     const pct = (v) => Math.max(0, Math.min(100, (v / maxTr) * 100));
+    // Les nœuds sont ramenés dans 4%..96% : aucune carte coupée aux bords.
+    const pos = (v) => 4 + pct(v) * 0.92;
 
     const next = caps.find(c => !c.unlocked);
     if (next) {
@@ -212,16 +214,19 @@ export class Menu {
     }
 
     // Nœuds posés sur la droite (traits verticaux + carte au survol/clic)
-    const nodes = caps.map(c => {
+    // Les cartes alternent AU-DESSUS / EN-DESSOUS de la ligne : jamais de
+    // chevauchement, même quand deux seuils sont proches.
+    const nodes = caps.map((c, i) => {
       const sel = c.id === this.selectedCap;
-      const left = pct(c.trophies);
+      const left = pos(c.trophies);
       return `
       <div class="tr-node ${c.unlocked ? 'unlocked' : 'locked'} ${sel ? 'selected' : ''}"
            data-cap="${c.id}" style="--fc:${hex(c.color)}; left:${left}%">
         <i class="tr-tick"></i>
-        <div class="tr-card">
+        <div class="tr-card ${i % 2 ? 'tr-below' : ''}">
           <b>${c.name}</b>
           <span>${c.role}</span>
+          <span class="tr-power">${c.power ? '⚡ ' + c.power.name : ''}</span>
           <em class="tr-thresh">${c.trophies} trs</em>
           ${sel ? '<em class="fc-badge">CHOISI</em>' : ''}
           ${c.unlocked ? '' : `<em class="tr-lock">🔒</em>`}
@@ -229,7 +234,7 @@ export class Menu {
       </div>`;
     }).join('');
     // Curseur « toi » sur la droite
-    const you = `<div class="tr-you" style="left:${pct(data.trophies)}%"><i></i><span>${data.trophies} trs</span></div>`;
+    const you = `<div class="tr-you" style="left:${pos(data.trophies)}%"><i></i><span>${data.trophies} trs</span></div>`;
     this.el.trRoad.innerHTML = `
       <div class="tr-line"><i class="tr-line-fill" style="width:${pct(data.trophies)}%"></i></div>
       ${nodes}${you}`;
@@ -245,7 +250,7 @@ export class Menu {
       <button class="fighter-mini ${c.unlocked ? '' : 'locked'} ${sel ? 'selected' : ''}"
               data-cap="${c.id}" style="--fc:${hex(c.color)}" ${c.unlocked ? '' : 'disabled'}>
         <b>${c.name}</b>
-        <span>${c.attack.kind === 'melee' ? 'MÊLÉE' : c.attack.kind === 'lob' ? 'LOB' : 'TIR'} · ${c.hp} PV</span>
+        <span>${c.power ? '⚡ ' + c.power.name : 'POUVOIR'} · ${c.hp} PV</span>
         ${c.unlocked ? '' : `<em>🔒 ${c.trophies}</em>`}
       </button>`;
     }).join('');

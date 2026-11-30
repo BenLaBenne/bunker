@@ -215,6 +215,10 @@ export class Renderer {
       ready.anchor.set(0.5); ready.alpha = 0; ready.tint = 0xffd23e; ready.scale.set(0.7);
       const pois = new PIXI.Sprite(this.tex.poison);
       pois.anchor.set(0.5); pois.position.set(0, -54); pois.alpha = 0; pois.scale.set(0.8);
+      // ---- BOUCLIER (pouvoir REMPART) : anneau doré autour du combattant ----
+      const shieldG = new PIXI.Graphics();
+      shieldG.circle(0, -4, 42).stroke({ width: 5, color: 0xffd23e, alpha: 0.9 });
+      shieldG.visible = false;
       // Nom : couleur par équipe (moi = or, camarade = vert, ennemi = blanc)
       let nameFill = 0xffffff;
       if (r.id === youId) nameFill = 0xffd23e;
@@ -227,9 +231,9 @@ export class Renderer {
       name.anchor.set(0.5); name.y = -74; name.resolution = 2;
       const hp = new PIXI.Graphics();
       hp.y = -30;
-      c.addChild(shadow, base, body, ...(pattern ? [pattern] : []), gun, nose, halo, flash, ready, pois, hp, name);
+      c.addChild(shadow, base, body, ...(pattern ? [pattern] : []), gun, nose, halo, flash, ready, pois, shieldG, hp, name);
       this.layers.units.addChild(c);
-      this.unitViews.set(r.id, { container: c, body, gun, nose, halo, flash, ready, pois, hp, name,
+      this.unitViews.set(r.id, { container: c, body, gun, nose, halo, flash, ready, pois, shieldG, hp, name,
         shadow, base, pattern, id: r.id, bot: r.bot,
         team: r.team, emotes: r.emotes || [], baseScale: body.scale.x, gunScale: gunK,
         flashT: 0, x: -100, y: -100 });
@@ -412,8 +416,17 @@ export class Renderer {
         if (st.id === you) alpha = 0.6;
         else alpha = 0.75;
       }
+      // CAMOUFLAGE actif : translucide (soi et alliés uniquement — les ennemis
+      // ne reçoivent pas l'unité du tout)
+      if (st.invis) alpha = Math.min(alpha, st.id === you ? 0.42 : 0.55);
       if (st.downed) alpha = Math.min(alpha, 0.8);
       v.container.alpha = alpha;
+      // BOUCLIER : anneau doré pulsant tant qu'il reste des points
+      if (st.shield > 0) {
+        v.shieldG.visible = true;
+        v.shieldG.alpha = 0.5 + 0.28 * Math.sin(this.t * 6);
+        v.shieldG.scale.set(0.92 + 0.06 * Math.sin(this.t * 6));
+      } else v.shieldG.visible = false;
       // flash de dégâts
       if (st.flash) v.flashT = 0.09;
       v.flashT = Math.max(0, v.flashT - dt);

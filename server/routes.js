@@ -34,6 +34,34 @@ export function apiRoutes() {
   r.get('/health', (_req, res) => res.json({ ok: true, time: Date.now() }));
   r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 6, modes: ['1v1', '2v2', '3v3', '4v4', '1v1g', '2v2g', '3v3g', '4v4g'] }));
 
+  // ---------- DIAGNOSTIC BDD (temporaire, métadonnées uniquement) ----------
+  r.get('/dbdiag', async (_req, res) => {
+    const probe = {};
+    for (const t of ['users', 'sessions', 'matches', 'match_players', 'fighters',
+      'maps', 'drawings', 'news', 'friends', 'textures']) {
+      try {
+        const rows = await db.query(`SELECT COUNT(*) AS c FROM ${t}`);
+        probe[t] = { ok: true, n: Number(rows[0].c) };
+      } catch (e) {
+        probe[t] = { ok: false, code: e.code || null, msg: String(e.message || e).slice(0, 200) };
+      }
+    }
+    let tables = null;
+    try {
+      tables = (await db.query(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()`))
+        .map(r => r.table_name || r.tablename);
+    } catch (e) { tables = 'ERR: ' + String(e.message || e).slice(0, 160); }
+    let fcols = null;
+    try {
+      fcols = (await db.query(
+        `SELECT column_name, data_type FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = 'friends'`))
+        .map(r => `${r.column_name}:${r.data_type}`);
+    } catch (e) { fcols = 'ERR: ' + String(e.message || e).slice(0, 160); }
+    res.json({ dialect: db.dialect, tables, friendsColumns: fcols, probe });
+  });
+
   // ---------- Auth (contrat conservé : uname & pword) ----------
   r.post('/auth/register', limit(12, 5 * 60000), async (req, res) => {
     try {
@@ -84,6 +112,7 @@ export function apiRoutes() {
 
   // ---------- Route des Trophées : CAPACITÉS ----------
   // Liste complète des capacités + état de déblocage selon les trophées.
+  // Le POUVOIR remplace la super (OXIDE v2) — l'attaque est identique pour tous.
   const sendCapacities = (req, res) => {
     const tr = req.user.trophies || 0;
     const unlocked = unlockedIds(tr);
@@ -93,7 +122,7 @@ export function apiRoutes() {
         hp: c.hp, speed: c.speed, ammo: c.ammo, reload: c.reload,
         attack: { kind: c.attack.kind, name: c.attack.name, dmg: c.attack.dmg, range: c.attack.range,
           effect: c.attack.effect || null },
-        super: { kind: c.super.kind, name: c.super.name, desc: c.super.desc, effect: c.super.effect || null },
+        power: c.power ? { ...c.power } : null,
         desc: c.desc, unlocked: unlocked.includes(c.id)
       })),
       unlocked, selected: req.user.fighter || 'fusion', trophies: tr

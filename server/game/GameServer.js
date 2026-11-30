@@ -364,6 +364,12 @@ export function startGameServer(httpServer) {
     const payload = {
       t: 'match',
       id: matchId,
+      // Constantes de gameplay dont le client a besoin (zone, grenades, buissons)
+      cfg: {
+        zoneStartS: CFG.ZONE_START_S,
+        grenRange: CFG.GRENADE.range,
+        bushRevealR: CFG.BUSH_REVEAL_R
+      },
       mode: {
         key: mode, label: M.label, teamSize: M.teamSize,
         timeS: M.timeS, grenOnly: !!M.grenOnly, downed: true

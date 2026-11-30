@@ -22,9 +22,9 @@ function mapDataV3(data) {
 }
 
 export async function seed() {
-  // ---- 1) Nettoyage des lignes obsolètes ----
+  // ---- 1) Nettoyage des lignes obsolètes (une capacité valide a un `power`) ----
   try {
-    const old = await db.query('SELECT id, attack, super FROM fighters');
+    const old = await db.query('SELECT id, power FROM fighters');
     for (const r of old) {
       if (!capacityRowPlayable(r)) {
         await db.query('DELETE FROM fighters WHERE id = ?', [r.id]);
@@ -59,15 +59,15 @@ export async function seed() {
     const c = DEFAULT_CAPACITIES[i];
     try {
       await db.query(
-        `INSERT INTO fighters (id, name, role, trophies, color, hp, speed, ammo, reload, scale, descr, attack, super, sort)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO fighters (id, name, role, trophies, color, hp, speed, ammo, reload, scale, descr, attack, super, power, sort)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, role = excluded.role,
            trophies = excluded.trophies, color = excluded.color, hp = excluded.hp,
            speed = excluded.speed, ammo = excluded.ammo, reload = excluded.reload,
            scale = excluded.scale, descr = excluded.descr, attack = excluded.attack,
-           super = excluded.super, sort = excluded.sort`,
+           super = excluded.super, power = excluded.power, sort = excluded.sort`,
         [c.id, c.name, c.role, c.trophies, colorHex(c.color), c.hp, c.speed, c.ammo, c.reload,
-         c.scale, c.desc, JSON.stringify(c.attack), JSON.stringify(c.super), i]);
+         c.scale, c.desc, JSON.stringify(c.attack), '{}', JSON.stringify(c.power), i]);
     } catch (err) { console.warn(`[seed] capacité « ${c.id} » :`, err.message); }
   }
   // Les joueurs qui portaient une capacité supprimée repassent sur FUSION

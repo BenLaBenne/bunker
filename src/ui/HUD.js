@@ -184,7 +184,8 @@ export class HUD {
     this._capId = C.id;
     this.el.fighterName.textContent = C.name;
     this.el.fighterDot.style.background = '#' + (C.color || 0x3adcd4).toString(16).padStart(6, '0');
-    this.el.superBtn.querySelector('span').textContent = C.super ? C.super.name : 'SUPER';
+    // Le bouton jaune active le POUVOIR de la capacité (cooldown au lieu de charge)
+    this.el.superBtn.querySelector('span').textContent = C.power ? C.power.name : 'POUVOIR';
     this._ammoN = 0; this._ammoV = '';   // force re-render des pips
   }
 

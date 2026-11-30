@@ -71,10 +71,11 @@ export function adminRoutes() {
     try {
       const rows = await db.query('SELECT * FROM fighters ORDER BY sort, id');
       const caps = rows.map(row => {
-        let attack = {}, sup = {};
+        let attack = {}, sup = {}, power = {};
         try { attack = JSON.parse(row.attack || '{}'); } catch {}
         try { sup = JSON.parse(row.super || '{}'); } catch {}
-        return { ...row, attack, super: sup };
+        try { power = JSON.parse(row.power || '{}'); } catch {}
+        return { ...row, attack, super: sup, power };
       });
       res.json({ capacities: caps, active: CAPACITIES.map(c => c.id) });
     } catch (err) { console.error('[admin/capacities]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }

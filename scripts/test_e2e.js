@@ -57,16 +57,16 @@ async function main() {
   const H = { 'Content-Type': 'application/json', Cookie: cookie };
   const cRes = await fetch(BASE + '/api/capacities', { headers: { Cookie: cookie } });
   const cData = await cRes.json();
-  ok('GET /api/capacities (roster de 6)', cRes.status === 200 && cData.capacities.length === 6,
+  ok('GET /api/capacities (roster de 7)', cRes.status === 200 && cData.capacities.length === 7,
     `${cData.capacities.map(c => c.name).join(', ')}`);
   ok('à 0 trophée : FUSION seule débloquée', cData.unlocked.length === 1 && cData.unlocked[0] === 'fusion');
   ok('capacité sélectionnée par défaut', cData.selected === 'fusion');
-  const stats = cData.capacities.map(c => `${c.id}:${c.hp}/${c.speed}/${c.attack.dmg}`);
-  ok('chaque capacité a des stats DIFFÉRENTES', new Set(stats).size === 6);
+  const stats = cData.capacities.map(c => `${c.id}:${c.hp}/${c.speed}/${c.power ? c.power.kind : '?'}`);
+  ok('chaque capacité a des stats DIFFÉRENTES', new Set(stats).size === 7);
   ok('chaque capacité a une COULEUR', cData.capacities.every(c => Number.isFinite(c.color)));
   const selLocked = await fetch(BASE + '/api/capacity', {
     method: 'POST', headers: H,
-    body: JSON.stringify({ capacity: 'venin' })
+    body: JSON.stringify({ capacity: 'medico' })
   });
   ok('sélection d\'une capacité verrouillée refusée (403)', selLocked.status === 403);
   const selOk = await fetch(BASE + '/api/capacity', {
@@ -76,7 +76,7 @@ async function main() {
   ok('sélection de FUSION acceptée', selOk.status === 200 && (await selOk.json()).ok === true);
   // Alias compat ancien client
   const alias = await fetch(BASE + '/api/fighters', { headers: { Cookie: cookie } });
-  ok('alias /api/fighters fonctionnel', alias.status === 200 && (await alias.json()).capacities.length === 6);
+  ok('alias /api/fighters fonctionnel', alias.status === 200 && (await alias.json()).capacities.length === 7);
 
   // 4c. ADMIN (le premier inscrit sur une base neuve est admin : is_admin = 1)
   const admUsers = await fetch(BASE + '/api/admin/users', { headers: { Cookie: cookie } });
@@ -94,10 +94,7 @@ async function main() {
   const NEO = {
     id: 'neo', name: 'NEO', role: 'Test', trophies: 0, color: '#ff7a1e',
     hp: 3000, speed: 240, ammo: 2, reload: 1.1, scale: 1, desc: 'Capacité de test e2e',
-    attack: { kind: 'shotgun', name: 'Fusil test', dmg: 260, pellets: 6, spread: 0.22,
-      speed: 820, range: 470, cd: 0.5, r: 12 },
-    super: { kind: 'charge', name: 'DASH TEST', dmg: 800, dist: 400, speed: 1000,
-      charge: 5000, desc: 'Dash de test' }
+    power: { kind: 'blink', name: 'PAS TEST', cd: 9, dist: 350, desc: 'Téléport de test' }
   };
   const createC = await fetch(BASE + '/api/admin/capacities',
     { method: 'POST', headers: H, body: JSON.stringify({ capacity: NEO }) });
@@ -110,16 +107,16 @@ async function main() {
   const selNeo = await fetch(BASE + '/api/capacity',
     { method: 'POST', headers: H, body: JSON.stringify({ capacity: 'neo' }) });
   ok('sélection du NEO acceptée', selNeo.status === 200);
-  NEO.attack.dmg = 300;
+  NEO.power.dist = 420;
   const updC = await fetch(BASE + '/api/admin/capacities',
     { method: 'POST', headers: H, body: JSON.stringify({ capacity: NEO }) });
   ok('admin: modification capacité NEO', updC.status === 200);
   const cNeo2 = await (await fetch(BASE + '/api/capacities', { headers: { Cookie: cookie } })).json();
-  ok('modification appliquée (dmg 300)', cNeo2.capacities.find(c => c.id === 'neo')?.attack?.dmg === 300);
+  ok('modification appliquée (dist 420)', cNeo2.capacities.find(c => c.id === 'neo')?.power?.dist === 420);
   const delC = await fetch(BASE + '/api/admin/capacities/neo/delete', { method: 'POST', headers: H });
   ok('admin: suppression capacité NEO', delC.status === 200);
   const cDel = await (await fetch(BASE + '/api/capacities', { headers: { Cookie: cookie } })).json();
-  ok('roster revenu à 6 capacités', cDel.capacities.length === 6, `${cDel.capacities.length}`);
+  ok('roster revenu à 7 capacités', cDel.capacities.length === 7, `${cDel.capacities.length}`);
   ok('capacité du joueur réinitialisée après suppression', cDel.selected === 'fusion', cDel.selected);
   const badC = await fetch(BASE + '/api/admin/capacities',
     { method: 'POST', headers: H, body: JSON.stringify({ capacity: { ...NEO, id: '!' } }) });
@@ -239,7 +236,7 @@ async function main() {
     };
     ws.on('message', h);
   });
-  ws.send(JSON.stringify({ t: 'cap', id: 'venin' }));
+  ws.send(JSON.stringify({ t: 'cap', id: 'medico' }));
   const cErr = await waitMsg(m => m.t === 'cap_err' || m.t === 'cap_ok');
   ok('WS capacité verrouillée → cap_err', cErr.t === 'cap_err');
   ws.send(JSON.stringify({ t: 'cap', id: 'fusion' }));
@@ -265,7 +262,7 @@ async function main() {
   ok('équipes opposées', matchMsg.roster[0].team !== matchMsg.roster[1].team);
   ok('carte Colisée (grande, murs + caisses)', matchMsg.map.walls.length > 4 && matchMsg.map.crates.length >= 4,
     `${matchMsg.map.walls.length} murs, ${matchMsg.map.crates.length} caisses`);
-  ok('payload : stats des 6 capacités', Array.isArray(matchMsg.capacities) && matchMsg.capacities.length === 6);
+  ok('payload : stats des 7 capacités', Array.isArray(matchMsg.capacities) && matchMsg.capacities.length === 7);
   ok('roster : chaque unité a une capacité + couleur', matchMsg.roster.every(r =>
     typeof r.cap === 'string' && Number.isFinite(r.capColor)));
   ok('ma capacité est respectée', matchMsg.you.cap === 'fusion');
