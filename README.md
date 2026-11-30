@@ -24,9 +24,13 @@ sinon relevé avec 40 % des PV et une brève protection.
 | Élément | Valeur |
 |---|---|
 | **CAPACITÉS** | Les fighters sont remplacés par les **capacités** : TOUS les joueurs ont le **même combattant** (même attaque), et la capacité choisie modifie les **stats** (PV, vitesse, munitions, recharge, échelle) et apporte un **POUVOIR SPÉCIAL** activable — le tout visible par un **cercle au-dessus de la tête** à sa couleur |
+| **CHAPEAUX (v2.3)** | 8 cosmétiques portés sur la tête (casquette, antenne, bandana, casque soudé, haut de forme, cornes, halo d'acier, couronne) — **visibles en jeu ET dans le dock du menu** (sur soi et sur les alliés). Onglet CHAPEAUX de la boutique |
+| **SPAWNS PAR ÉQUIPE (v2.3)** | Chaque équipe apparaît en **îlot compact côte à côte** (~58 px entre équipiers), les deux îlots étant **opposés** (nord/sud) — on voit enfin ses coéquipiers à côté de son joueur dès le départ |
+| **MULTI-PARTIES FIABLES (v2.3)** | Runtime de collision **PAR match** (murs, buissons, caisses, A*) : plusieurs parties simultanées ne partagent plus aucune carte — fini les murs fantômes et les collisions fausses |
+| **MULTI-PARTIES FIABLE (v2.3)** | Runtime de collision **PAR match** (murs, buissons, caisses, A*) : plusieurs parties simultanées ne partagent plus aucune carte — fini les murs fantômes et les collisions fausses quand deux matchs tournent en même temps |
 | Route des Trophées | Une **droite à traits** (cartes alternées dessus/dessous) : chaque trait marque un déblocage — FUSION 0 · FANTÔME 30 · REMPART 80 · ÉCLAIR 150 · BRAISE 250 · FULGUR 400 · MÉDICO 600 🏆. Victoire +8, défaite −3 (plancher 0) |
 | **MEMBRES (bras / jambes)** | Chaque **quart de vie perdu coûte un membre** : bras → attaque plus lente et plus courte, jambe → déplacement ralenti ; **2 jambes perdues = immobile**, **2 bras perdus = corps à corps uniquement**. Membres restaurés au relevage |
-| **Grenades (loot)** | **Fumigène** (bloque la vision), **flash** (aveugle), **glue** (ralenti fort), **feu** (flaque brûlante) — ramassées au sol avec les armes améliorées (mitraillette / canon lourd / fusil long) |
+| **Grenades (loot)** | **Fumigène** (masque la vision **+ 180 dmg d'impact**), **flash** (aveugle **+ 260 dmg**), **glue** (ralenti fort **+ 220 dmg**), **feu** (flaque brûlante **+ 240 dmg**) — v2.3 : **TOUTES les grenades infligent des DÉGÂTS D'IMPACT** en plus de leur rôle, et cassent les caisses. Les ARMES SPÉCIALES (mitraillette / canon lourd / fusil long) sont **RETIRÉES du jeu** — tout le monde a le même tir de base |
 | Supers → POUVOIRS | **SOUDURE** (répare) · **CAMOUFLAGE** (invisible 4 s) · **BOUCLIER** (absorbe 2600 dégâts) · **TURBO** (vitesse ×1.55) · **SURCHAUFFE** (dégâts ×1.45, cadence ×1.65) · **SAUT D'OXIDE** (téléport 380 px) · **KIT COMPLET** (vie entière) — bouton jaune, **cooldown** au lieu de charge |
 | Effets spéciaux | Poison · brûlure · ralenti · étourdi (grenades loot) |
 | Buissons | Se cacher (patine verte OXIDE), révélé à moins de 150 px ou après un tir |
@@ -48,9 +52,11 @@ sinon relevé avec 40 % des PV et une brève protection.
 
 - **NEWS** : annonces de l'admin, notification en direct
 - **AMIS** : demandes, présence en ligne, invitations **party** (même match,
-  même équipe — jusqu'à 4 pour le 4v4)
+  même équipe — jusqu'à 4 pour le 4v4). v2.3 : le WebSocket est connecté **dès
+  le menu** et le panneau d'invitation est visible sur **tous les écrans** —
+  les invitations arrivent vraiment, même quand on ne joue pas
 - **BOUTIQUE** : 11 skins presets + skins dessinables (éditeur pixel 24×24),
-  10 tags au sol, 14 emotes
+  **8 chapeaux** portés en jeu, 10 tags au sol (5 équipables), 14 emotes (5 équipables)
 - **PANNEAU ADMIN** : utilisateurs (ban, trophées), CRUD **capacités** (stats + pouvoir), **éditeur de cartes** (symétrie, annuler, modèle),
   **TEXTURES** (teinte + pixel art de TOUTES les textures, appliqué en
   direct), news

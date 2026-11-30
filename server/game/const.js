@@ -65,6 +65,9 @@ export const CFG = {
   REVIVE_SAFE_S: 2.0,      // invulnérabilité brève après le relevage
 
   // ---- GRENADES (loot + mode GRENADES ONLY) : fumigène, flash, glue, feu ----
+  // v2.3 : TOUTES les grenades infligent des DÉGÂTS D'IMPACT (dmg[type]) dans
+  // un rayon commun impactR — EN PLUS de leur rôle (masquer / aveugler /
+  // ralentir / brûler). Elles cassent aussi les caisses.
   GRENADE: {
     range: 520,            // portée de lancer (visée normalisée 0..1)
     speed: 560,            // vitesse de vol (au-dessus des murs)
@@ -72,12 +75,13 @@ export const CFG = {
     cd: 0.8,               // délai entre deux lancers
     pickN: 2,              // grenades obtenues par ramassage
     cap: 3,                // maximum porté par type
+    impactR: 150,          // rayon des dégâts d'impact (toutes les grenades)
+    dmg: { smoke: 180, flash: 260, glue: 220, fire: 240 },   // dégâts d'impact
     smoke: { r: 240, t: 6.5 },   // nuage : bloque la vision (pas les balles)
     flash: { r: 340, t: 1.7 },   // aveugle ceux qui voient le point d'impact
     glue:  { r: 190, pct: 0.75, t: 2.6 },   // collage : ralenti fort
     fire:  { r: 175, t: 4.5, dps: 240 }     // flaque de feu : dégâts continus
   },
-  GUN_BUFF_T: 20,          // durée d'une arme ramassée (s)
   LOOT_MAX: 14,            // loot simultané sur la carte
 
   // ---- Emotes & tags ----
@@ -124,10 +128,11 @@ export const UNIT_COLORS = [
   0xff9d2e, 0x3adcd4, 0xff6ea0, 0xa8e34b, 0x8f9bff
 ];
 
-/** Loot au sol : grenades (fumigène, flash, glue, feu) + armes améliorées. */
-export const LOOT_KINDS = ['g_smoke', 'g_flash', 'g_glue', 'g_fire', 'w_rapid', 'w_heavy', 'w_reach'];
-export const LOOT_WEIGHTS = [3, 2, 2, 2, 3, 2, 2];
-export const GUN_NAMES = { rapid: 'MITRAILLETTE', heavy: 'CANON LOURD', reach: 'FUSIL LONG' };
+/** Loot au sol : GRENADES UNIQUEMENT (fumigène, flash, glue, feu).
+ *  v2.3 : les ARMES SPÉCIALES (mitraillette, canon lourd, fusil long) sont
+ *  RETIRÉES du jeu — tout le monde a le même tir de base. */
+export const LOOT_KINDS = ['g_smoke', 'g_flash', 'g_glue', 'g_fire'];
+export const LOOT_WEIGHTS = [3, 2, 2, 2];
 
 /** Trophées par rang final — matches à 2 équipes : victoire +8, défaite −3. */
 export const RANK_TROPHIES = [8, -3];

@@ -32,7 +32,7 @@ export function apiRoutes() {
   const r = Router();
 
   r.get('/health', (_req, res) => res.json({ ok: true, time: Date.now() }));
-  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 7, modes: ['1v1', '2v2', '3v3', '4v4', '1v1g', '2v2g', '3v3g', '4v4g'] }));
+  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 8, modes: ['1v1', '2v2', '3v3', '4v4', '1v1g', '2v2g', '3v3g', '4v4g'] }));
 
   // ---------- DIAGNOSTIC BDD (temporaire, métadonnées uniquement) ----------
   r.get('/dbdiag', async (_req, res) => {
@@ -174,7 +174,7 @@ export function apiRoutes() {
   // ================= BOUTIQUE =================
   r.get('/shop', requireAuth, async (req, res) => {
     try {
-      const rows = await db.query('SELECT coins, skin, tag, tags, emotes, inventory FROM users WHERE id = ?', [req.user.id]);
+      const rows = await db.query('SELECT coins, skin, hat, tag, tags, emotes, inventory FROM users WHERE id = ?', [req.user.id]);
       const u = rows[0] || {};
       const drawings = await db.query(
         'SELECT id, kind, name, data, created_at FROM drawings WHERE user_id = ? ORDER BY id DESC', [req.user.id]);
@@ -187,6 +187,7 @@ export function apiRoutes() {
         owned: jsonArr(u.inventory),
         equipped: {
           skin: String(u.skin || 'default'),
+          hat: String(u.hat || 'none'),
           tag: tags[0] || '',
           tags,
           emotes
@@ -242,6 +243,11 @@ export function apiRoutes() {
         if (id !== 'default' && !itemById('skin', id) && !customOk(id)) return res.status(400).json({ error: 'BAD_ITEM' });
         await db.query('UPDATE users SET skin = ? WHERE id = ?', [id, req.user.id]);
         res.json({ ok: true, equipped: { skin: id } });
+      } else if (kind === 'hat') {
+        // CHAPEAU : un seul slot — id du catalogue ('none' = sans chapeau).
+        if (!itemById('hat', id)) return res.status(400).json({ error: 'BAD_ITEM' });
+        await db.query('UPDATE users SET hat = ? WHERE id = ?', [id, req.user.id]);
+        res.json({ ok: true, equipped: { hat: id } });
       } else if (kind === 'tag') {
         if (id !== '' && !itemById('tag', id) && !customOk(id)) return res.status(400).json({ error: 'BAD_ITEM' });
         // Tag principal = premier slot de la liste (compat ancien champ `tag`).

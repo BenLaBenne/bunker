@@ -1,11 +1,12 @@
 // server/game/Bots.js — IA des bots : perception, poursuite, strafe, esquive de balles,
-// ramassage de cubes et de loot, destruction de caisses, survie de la zone,
-// GRENADES (loot — et rafale continue en GRENADES ONLY), achèvement des joueurs
-// À TERRE (sinon ils se relèvent !). Partage les mêmes entrées qu'un humain
-// (in.mx/my/ax/ay/ad/s/g) → équité totale. Capacité-aware : portée idéale et
-// usage de la super dépendent de la capacité.
+// ramassage de cubes et de loot (grenades), destruction de caisses, survie de
+// la zone, GRENADES (loot — et rafale continue en GRENADES ONLY), achèvement
+// des joueurs À TERRE (sinon ils se relèvent !). Partage les mêmes entrées
+// qu'un humain (in.mx/my/ax/ay/ad/s/g) → équité totale. Capacité-aware :
+// portée idéale et usage du POUVOIR dépendent de la capacité.
+// Utilise le RUNTIME DE COLLISION du match (match.mrt) — plusieurs parties
+// simultanées, chacune sur sa propre carte.
 import { CFG } from './const.js';
-import { losClear, findPath } from './map.js';
 
 const TAU = Math.PI * 2;
 const norm = a => { a %= TAU; if (a > Math.PI) a -= TAU; if (a < -Math.PI) a += TAU; return a; };
@@ -40,7 +41,7 @@ function visibleEnemy(match, u) {
     const d = Math.hypot(t.x - u.x, t.y - u.y);
     if (d > D.aggro * 1.2) continue;
     if (!match.visibleTo(u, t)) continue;                      // caché : buisson / fumigène / camouflage
-    if (u.C.attack.kind !== 'lob' && !losClear(u.x, u.y, t.x, t.y)) continue;
+    if (u.C.attack.kind !== 'lob' && !match.mrt.losClear(u.x, u.y, t.x, t.y)) continue;
     if (d < bd) { bd = d; best = t; }
   }
   return best;
@@ -63,10 +64,10 @@ function moveToward(match, u, tx, ty, dt) {
   const bt = u.bot;
   const dist = Math.hypot(tx - u.x, ty - u.y);
   if (dist < 50) { u.in.mx = 0; u.in.my = 0; return; }
-  if (losClear(u.x, u.y, tx, ty)) { bt.path = []; bt.pathI = 0; steer(u, tx, ty); return; }
+  if (match.mrt.losClear(u.x, u.y, tx, ty)) { bt.path = []; bt.pathI = 0; steer(u, tx, ty); return; }
   bt.pathT -= dt;
   if (!bt.path.length || bt.pathT <= 0) {
-    bt.path = findPath(u.x, u.y, tx, ty);
+    bt.path = match.mrt.findPath(u.x, u.y, tx, ty);
     bt.pathI = 0;
     bt.pathT = 0.8 + Math.random() * 0.4;
   }
@@ -231,7 +232,7 @@ export const Bots = {
       u.in.s = enemyVisible && d < CFG.GRENADE.range * 1.05 ? 1 : 0;
     } else {
       u.in.s = (bt.reactT <= 0 && enemyVisible && d < Math.max(D.aggro, A.range) &&
-        (A.kind === 'lob' || losClear(u.x, u.y, enemy.x, enemy.y))) ? 1 : 0;
+        (A.kind === 'lob' || match.mrt.losClear(u.x, u.y, enemy.x, enemy.y))) ? 1 : 0;
       // Grenades du loot : usage opportuniste à moyenne portée
       if (d < 480 && d > 140 && hasGren(u) && Math.random() < 0.02) {
         match.throwGrenade(u, a, Math.max(0.25, Math.min(1, d / CFG.GRENADE.range)));

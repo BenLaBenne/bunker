@@ -11,23 +11,26 @@ echo "[1/5] Décompression $ZIP → $OUT"
 unzip -q "$ZIP" -d "$OUT"
 
 echo "[2/5] Marqueurs de conflit (code réel, hors scripts de test)"
-if rg -n '^(<{7}|={7}|>{7})' "$OUT/server" "$OUT/src" "$OUT/public/index.html" "$OUT/public/css" > /tmp/marker_check.txt 2>/dev/null && [ -s /tmp/marker_check.txt ]; then
+# Le zip est archivé avec le préfixe bunker/ (git archive --prefix=bunker/)
+SRC="$OUT/bunker"
+if rg -n '^(<{7}|={7}|>{7})' "$SRC/server" "$SRC/src" "$SRC/public/index.html" "$SRC/public/css" > /tmp/marker_check.txt 2>/dev/null && [ -s /tmp/marker_check.txt ]; then
   echo "✗ MARQUEURS TROUVÉS :"; cat /tmp/marker_check.txt; exit 1
 fi
 echo "  ✔ 0 marqueur"
 
 echo "[3/5] node --check sur tous les .js du projet"
 FAIL=0
-FILES=$(rg --files "$OUT/server" "$OUT/src" "$OUT/scripts" --glob '*.js' 2>/dev/null)
+FILES=$(rg --files "$SRC/server" "$SRC/src" "$SRC/scripts" --glob '*.js' 2>/dev/null | grep . || true)
 TOTAL=0
 while IFS= read -r f; do
+  [ -z "$f" ] && continue
   TOTAL=$((TOTAL+1))
   node --check "$f" 2>/tmp/check_err.txt || { echo "✗ $f : $(cat /tmp/check_err.txt)"; FAIL=1; }
 done <<< "$FILES"
-if [ "$FAIL" = "0" ]; then echo "  ✔ syntaxe OK ($TOTAL fichiers)"; else exit 1; fi
+if [ "$FAIL" = "0" ] && [ "$TOTAL" -gt 0 ]; then echo "  ✔ syntaxe OK ($TOTAL fichiers)"; else { echo "✗ aucun fichier à vérifier"; exit 1; } fi
 
 echo "[4/5] npm install (comme le build Render)"
-cd "$OUT"
+cd "$SRC"
 npm ci --no-audit --no-fund > /dev/null 2>&1 || npm install --no-audit --no-fund > /dev/null 2>&1
 [ -d node_modules ] && echo "  ✔ dépendances installées"
 

@@ -1,7 +1,8 @@
 // server/game/shop.js — Catalogue de la BOUTIQUE OXIDE v2 : skins (apparence du
-// perso), emotes (bulles de taunt en match) et tags (spray au sol). Les prix
-// sont en pièces gagnées en match. Chaque joueur peut en plus DESSINER ses
-// propres skins et tags (éditeur pixel, table `drawings` en BDD).
+// perso), CHAPEAUX (cosmétiques portés sur la tête — visibles en jeu et dans le
+// dock du menu), emotes (bulles de taunt en match) et tags (spray au sol). Les
+// prix sont en pièces gagnées en match. Chaque joueur peut en plus DESSINER
+// ses propres skins et tags (éditeur pixel, table `drawings` en BDD).
 // Les définitions graphiques des presets vivent côté client (textures.js) :
 // le serveur ne valide que les identifiants et les prix.
 
@@ -17,6 +18,18 @@ export const SKINS = [
   { id: 'carbon',   name: 'Carbone',       price: 550, pattern: 'carbon' },
   { id: 'gold',     name: 'Doré',          price: 800, pattern: 'gold' },
   { id: 'void',     name: 'Néant',         price: 900, pattern: 'void' }
+];
+
+export const HATS = [
+  { id: 'none',    name: 'Sans chapeau',  price: 0 },
+  { id: 'cap',     name: 'Casquette',     price: 250 },
+  { id: 'antenna', name: 'Antenne',       price: 300 },
+  { id: 'bandana', name: 'Bandana',       price: 350 },
+  { id: 'helmet',  name: 'Casque soudé',  price: 400 },
+  { id: 'tophat',  name: 'Haut de forme', price: 450 },
+  { id: 'horns',   name: 'Cornes',        price: 500 },
+  { id: 'halo',    name: 'Halo d\u2019acier', price: 550 },
+  { id: 'crown',   name: 'Couronne',      price: 600 }
 ];
 
 export const EMOTES = [
@@ -49,14 +62,15 @@ export const TAGS = [
   { id: 'shield', name: 'Bouclier',      price: 350 }
 ];
 
-export const CATALOG = { skins: SKINS, emotes: EMOTES, tags: TAGS };
+export const CATALOG = { skins: SKINS, hats: HATS, emotes: EMOTES, tags: TAGS };
 
 /** Prix d'un dessin personnalisé (skin / tag). */
 export const CUSTOM_COST = { skin: 200, tag: 100 };
 export const CUSTOM_LIMIT = { skin: 6, tag: 6 };
 
 export const itemById = (kind, id) =>
-  (kind === 'skin' ? SKINS : kind === 'emote' ? EMOTES : TAGS).find(i => i.id === id) || null;
+  (kind === 'skin' ? SKINS : kind === 'hat' ? HATS : kind === 'emote' ? EMOTES : TAGS)
+    .find(i => i.id === id) || null;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -100,10 +114,10 @@ export function validateTexturePixels(data) {
 }
 
 /** Décrit l'apparence d'un joueur pour le payload de match.
- *  skin/tag : 'default' | id de preset | 'c:<drawingId>' ; renvoie un descripteur
- *  autonome : {k:'none'} | {k:'preset', id, p} | {k:'custom', d:{s,pal,px}}. */
+ *  skin/hat/tag : 'default'|'none' | id de preset | 'c:<drawingId>' ; renvoie un
+ *  descripteur autonome : {k:'none'} | {k:'preset', id, p} | {k:'custom', d:{s,pal,px}}. */
 export function describeCosmetic(kind, equipped, drawings) {
-  const list = kind === 'skin' ? SKINS : TAGS;
+  const list = kind === 'skin' ? SKINS : kind === 'hat' ? HATS : TAGS;
   if (!equipped || equipped === 'default' || equipped === 'none') return { k: 'none' };
   const preset = list.find(i => i.id === equipped);
   if (preset) return kind === 'skin'

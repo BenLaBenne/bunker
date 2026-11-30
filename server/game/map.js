@@ -215,181 +215,200 @@ export function finalizeMap(raw) {
 /** Alias explicite pour les données brutes d'une carte admin. */
 export const normalizeMapData = finalizeMap;
 
-// ---- Carte ACTIVE (le serveur ne simule qu'une partie à la fois) ----
-let _walls = [], _bushes = [], _crates = [], _world = W;
+// ---- RUNTIME DE COLLISION PAR MATCH ----
+// PLUS d'état global : chaque Match possède SON MapRuntime (murs, buissons,
+// caisses vivantes, grille A*). Plusieurs parties simultanées ne se partagent
+// plus la même carte active — c'était la cause des « bugs serveur » : une
+// partie écrasait la carte de l'autre (murs fantômes, collisions fausses,
+// balles bloquées en plein vol, buissons au mauvais endroit).
+export class MapRuntime {
+  constructor(walls, bushes, liveCrates, world) {
+    this.walls = walls || [];
+    this.bushes = bushes || [];
+    this.crates = liveCrates || [];
+    this.world = world || W;
+    this.CELL = 48;
+    this.rebuildGrid();
+  }
 
-/** Active une carte pour le match courant. liveCrates = caisses vivantes du Match
- *  (références partagées → une caisse détruite redevient traversable). */
+  rebuildGrid() {
+    this.gn = Math.max(1, Math.ceil(this.world / this.CELL));
+    this.grid = new Uint8Array(this.gn * this.gn);
+    for (let gy = 0; gy < this.gn; gy++) for (let gx = 0; gx < this.gn; gx++) {
+      const cx = gx * this.CELL + this.CELL / 2, cy = gy * this.CELL + this.CELL / 2;
+      this.grid[gy * this.gn + gx] = this.blockedAt(cx, cy, CFG.UNIT_R + 6) ? 1 : 0;
+    }
+  }
+
+  blockedAt(x, y, r) {
+    for (let i = 0; i < this.walls.length; i++) {
+      const [rx, ry, rw, rh] = this.walls[i];
+      const cx = Math.max(rx, Math.min(x, rx + rw)), cy = Math.max(ry, Math.min(y, ry + rh));
+      if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) return true;
+    }
+    for (let i = 0; i < this.crates.length; i++) {
+      const c = this.crates[i];
+      if (c.hp > 0 && (x - c.x) ** 2 + (y - c.y) ** 2 < (r + CFG.CRATE_R) ** 2) return true;
+    }
+    return false;
+  }
+
+  /** Déplace un cercle avec glissement le long des murs — sous-pas de 8 px
+   *  (aucun tunneling), essai du mouvement complet puis axe par axe,
+   *  affinage par dichotomie. Même algorithme côté client (physics.js). */
+  moveCircle(x, y, dx, dy, r) {
+    const total = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.ceil(total / 8));
+    let cx = x, cy = y;
+    for (let i = 0; i < steps; i++) {
+      const sx = dx / steps, sy = dy / steps;
+      let nx = cx + sx, ny = cy + sy;
+      if (!this.blockedAt(nx, ny, r)) { cx = nx; cy = ny; continue; }
+      nx = cx + sx;
+      if (this.blockedAt(nx, cy, r)) {
+        nx = cx;
+        for (let s = sx; Math.abs(s) > 0.5; s *= 0.5) {
+          if (!this.blockedAt(cx + s, cy, r)) { nx = cx + s; break; }
+        }
+      }
+      ny = cy + sy;
+      if (this.blockedAt(nx, ny, r)) {
+        ny = cy;
+        for (let s = sy; Math.abs(s) > 0.5; s *= 0.5) {
+          if (!this.blockedAt(nx, cy + s, r)) { ny = cy + s; break; }
+        }
+      }
+      if (nx === cx && ny === cy) break;
+      cx = nx; cy = ny;
+    }
+    return [cx, cy];
+  }
+
+  pointInBush(x, y) {
+    for (let i = 0; i < this.bushes.length; i++) {
+      const [rx, ry, rw, rh] = this.bushes[i];
+      if (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh) return true;
+    }
+    return false;
+  }
+
+  /** Rayon contre murs + caisses : renvoie la distance d'impact ou maxDist. */
+  rayWall(x, y, ang, maxDist) {
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    let best = maxDist;
+    for (const [rx, ry, rw, rh] of this.walls) {
+      // slab method — avec FLAG de rejet : sans lui, un mur rejeté sur un axe
+      // laisse t0 périmé et crée des impacts fantômes (balles qui meurent en l'air).
+      let t0 = 0, t1 = best, miss = false;
+      for (let axis = 0; axis < 2; axis++) {
+        const o = axis === 0 ? x : y, d = axis === 0 ? dx : dy;
+        const lo = axis === 0 ? rx : ry, hi = axis === 0 ? rx + rw : ry + rh;
+        if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { miss = true; break; } continue; }
+        let ta = (lo - o) / d, tb = (hi - o) / d;
+        if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        if (t0 > t1) { miss = true; break; }
+      }
+      if (!miss && t0 < best && t0 > 0) best = t0;
+    }
+    for (const c of this.crates) {
+      if (c.hp <= 0) continue;
+      const fx = x - c.x, fy = y - c.y;
+      const b = fx * dx + fy * dy;
+      const cc = fx * fx + fy * fy - CFG.CRATE_R * CFG.CRATE_R;
+      const disc = b * b - cc;
+      if (disc < 0) continue;
+      const t = -b - Math.sqrt(disc);
+      if (t > 0 && t < best) best = t;
+    }
+    return best;
+  }
+
+  /** Ligne de vue dégagée entre deux points. */
+  losClear(x0, y0, x1, y1) {
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    if (d < 1) return true;
+    return this.rayWall(x0, y0, Math.atan2(y1 - y0, x1 - x0), d) >= d - 1;
+  }
+
+  // ---- Pathfinding A* sur grille grossière (48 px), reconstruite par carte ----
+  cellOf(x, y) {
+    return Math.min(this.gn - 1, Math.max(0, Math.floor(y / this.CELL))) * this.gn +
+      Math.min(this.gn - 1, Math.max(0, Math.floor(x / this.CELL)));
+  }
+  centerOf(c) {
+    const gy = Math.floor(c / this.gn);
+    return [(c % this.gn) * this.CELL + this.CELL / 2, gy * this.CELL + this.CELL / 2];
+  }
+  nearestFree(c) {
+    const gy = Math.floor(c / this.gn), gx = c % this.gn;
+    for (let r = 1; r < 5; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const nx = gx + dx, ny = gy + dy;
+      if (nx >= 0 && ny >= 0 && nx < this.gn && ny < this.gn && !this.grid[ny * this.gn + nx]) return ny * this.gn + nx;
+    }
+    return -1;
+  }
+
+  /** Chemin A* de (x0,y0) → (x1,y1) en coordonnées monde. Renvoie [] si aucun. */
+  findPath(x0, y0, x1, y1) {
+    const h = (a, b) => { const [ax, ay] = this.centerOf(a), [bx, by] = this.centerOf(b); return Math.hypot(ax - bx, ay - by); };
+    let sg = this.cellOf(x0, y0), tg = this.cellOf(x1, y1);
+    if (this.grid[tg]) { tg = this.nearestFree(tg); if (tg < 0) return []; }
+    if (this.grid[sg]) { sg = this.nearestFree(sg); if (sg < 0) return []; }
+    if (sg === tg) return [[x1, y1]];
+    const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.42], [1, -1, 1.42], [-1, 1, 1.42], [-1, -1, 1.42]];
+    const open = [sg], came = new Map(), g = new Map([[sg, 0]]), f = new Map([[sg, h(sg, tg)]]);
+    const inOpen = new Set([sg]);
+    let guard = 0;
+    while (open.length && guard++ < 4000) {
+      let bi = 0;
+      for (let i = 1; i < open.length; i++) if ((f.get(open[i]) || 1e9) < (f.get(open[bi]) || 1e9)) bi = i;
+      const cur = open.splice(bi, 1)[0];
+      inOpen.delete(cur);
+      if (cur === tg) {
+        const path = [];
+        let n = cur;
+        while (n !== undefined) { const [cx, cy] = this.centerOf(n); path.push([cx, cy]); n = came.get(n); }
+        path.reverse();
+        path.push([x1, y1]);
+        return path;
+      }
+      const [cx, cy] = this.centerOf(cur);
+      for (const [dx, dy, cost] of DIRS) {
+        const nx = cx + dx * this.CELL, ny = cy + dy * this.CELL;
+        if (nx < 0 || ny < 0 || nx >= this.world || ny >= this.world) continue;
+        const ng = this.cellOf(nx, ny);
+        if (this.grid[ng]) continue;
+        if (dx && dy && (this.grid[this.cellOf(cx + dx * this.CELL, cy)] || this.grid[this.cellOf(cx, cy + dy * this.CELL)])) continue;
+        const t = (g.get(cur) || 0) + cost * this.CELL;
+        if (t < (g.get(ng) ?? 1e9)) {
+          came.set(ng, cur); g.set(ng, t); f.set(ng, t + h(ng, tg));
+          if (!inOpen.has(ng)) { open.push(ng); inOpen.add(ng); }
+        }
+      }
+    }
+    return [];
+  }
+}
+
+// Compat : un runtime global par défaut (utilisé par les anciens tests et le
+// module lui-même) — les MATCHS créent le LEUR et ne l'utilisent plus.
+const _defaultRt = new MapRuntime(buildDefaultMap().walls, buildDefaultMap().bushes,
+  buildDefaultMap().crates.map(c => ({ ...c, hp: 1 })), buildDefaultMap().world);
+
+/** OBSOLETE — conservé pour compat des anciens tests : remplace la carte du
+ *  runtime global. Les matchs ne passent PLUS par ici (MapRuntime par match). */
 export function activateMap(map, liveCrates) {
-  _walls = map.walls;
-  _bushes = map.bushes || [];
-  _crates = liveCrates || map.crates.map(c => ({ x: c.x, y: c.y, hp: 1 }));
-  _world = map.world || W;
-  rebuildGrid();
+  _defaultRt.walls = map.walls;
+  _defaultRt.bushes = map.bushes || [];
+  _defaultRt.crates = liveCrates || map.crates.map(c => ({ x: c.x, y: c.y, hp: 1 }));
+  _defaultRt.world = map.world || W;
+  _defaultRt.rebuildGrid();
 }
 
-function blockedAt(x, y, r) {
-  for (let i = 0; i < _walls.length; i++) {
-    const [rx, ry, rw, rh] = _walls[i];
-    const cx = Math.max(rx, Math.min(x, rx + rw)), cy = Math.max(ry, Math.min(y, ry + rh));
-    if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) return true;
-  }
-  for (let i = 0; i < _crates.length; i++) {
-    const c = _crates[i];
-    if (c.hp > 0 && (x - c.x) ** 2 + (y - c.y) ** 2 < (r + CFG.CRATE_R) ** 2) return true;
-  }
-  return false;
-}
-export { blockedAt };
-
-/** Déplace un cercle avec glissement le long des murs — version améliorée :
- *  sous-pas de 8 px max (aucun tunneling), essai du mouvement complet puis
- *  axe par axe, affinage par dichotomie pour coller au mur sans le traverser.
- *  Le même algorithme tourne côté client (physics.js) pour une prédiction exacte. */
-export function moveCircle(x, y, dx, dy, r) {
-  const total = Math.hypot(dx, dy);
-  const steps = Math.max(1, Math.ceil(total / 8));
-  let cx = x, cy = y;
-  for (let i = 0; i < steps; i++) {
-    const sx = dx / steps, sy = dy / steps;
-    // 1) mouvement complet
-    let nx = cx + sx, ny = cy + sy;
-    if (!blockedAt(nx, ny, r)) { cx = nx; cy = ny; continue; }
-    // 2) axe X seul (glissement horizontal)
-    nx = cx + sx;
-    if (blockedAt(nx, cy, r)) {
-      nx = cx;
-      for (let s = sx; Math.abs(s) > 0.5; s *= 0.5) {
-        if (!blockedAt(cx + s, cy, r)) { nx = cx + s; break; }
-      }
-    }
-    // 3) axe Y seul (glissement vertical)
-    ny = cy + sy;
-    if (blockedAt(nx, ny, r)) {
-      ny = cy;
-      for (let s = sy; Math.abs(s) > 0.5; s *= 0.5) {
-        if (!blockedAt(nx, cy + s, r)) { ny = cy + s; break; }
-      }
-    }
-    if (nx === cx && ny === cy) break;         // complètement coincé
-    cx = nx; cy = ny;
-  }
-  return [cx, cy];
-}
-
-export function pointInBush(x, y) {
-  for (let i = 0; i < _bushes.length; i++) {
-    const [rx, ry, rw, rh] = _bushes[i];
-    if (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh) return true;
-  }
-  return false;
-}
-
-/** Rayon contre murs + caisses : renvoie la distance d'impact ou maxDist. */
-export function rayWall(x, y, ang, maxDist) {
-  const dx = Math.cos(ang), dy = Math.sin(ang);
-  let best = maxDist;
-  for (const [rx, ry, rw, rh] of _walls) {
-    // slab method — avec FLAG de rejet : sans lui, un mur rejeté sur un axe
-    // laisse t0 périmé et crée des impacts fantômes (balles qui meurent en l'air).
-    let t0 = 0, t1 = best, miss = false;
-    for (let axis = 0; axis < 2; axis++) {
-      const o = axis === 0 ? x : y, d = axis === 0 ? dx : dy;
-      const lo = axis === 0 ? rx : ry, hi = axis === 0 ? rx + rw : ry + rh;
-      if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { miss = true; break; } continue; }
-      let ta = (lo - o) / d, tb = (hi - o) / d;
-      if (ta > tb) [ta, tb] = [tb, ta];
-      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
-      if (t0 > t1) { miss = true; break; }
-    }
-    if (!miss && t0 < best && t0 > 0) best = t0;
-  }
-  for (const c of _crates) {
-    if (c.hp <= 0) continue;
-    // cercle vs ray
-    const fx = x - c.x, fy = y - c.y;
-    const b = fx * dx + fy * dy;
-    const cc = fx * fx + fy * fy - CFG.CRATE_R * CFG.CRATE_R;
-    const disc = b * b - cc;
-    if (disc < 0) continue;
-    const t = -b - Math.sqrt(disc);
-    if (t > 0 && t < best) best = t;
-  }
-  return best;
-}
-
-/** Ligne de vue dégagée entre deux points. */
-export function losClear(x0, y0, x1, y1) {
-  const d = Math.hypot(x1 - x0, y1 - y0);
-  if (d < 1) return true;
-  return rayWall(x0, y0, Math.atan2(y1 - y0, x1 - x0), d) >= d - 1;
-}
-
-// ---- Pathfinding A* sur grille grossière (48 px), reconstruite par carte ----
-const CELL = 48;
-let _GN = Math.ceil(W / CELL);
-let grid = new Uint8Array(_GN * _GN);
-
-function rebuildGrid() {
-  _GN = Math.ceil(_world / CELL);
-  grid = new Uint8Array(_GN * _GN);
-  for (let gy = 0; gy < _GN; gy++) for (let gx = 0; gx < _GN; gx++) {
-    const cx = gx * CELL + CELL / 2, cy = gy * CELL + CELL / 2;
-    grid[gy * _GN + gx] = blockedAt(cx, cy, CFG.UNIT_R + 6) ? 1 : 0;
-  }
-}
-
-const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.42], [1, -1, 1.42], [-1, 1, 1.42], [-1, -1, 1.42]];
-
-/** Chemin A* de (x0,y0) → (x1,y1) en coordonnées monde. Renvoie [] si aucun. */
-export function findPath(x0, y0, x1, y1) {
-  let sg = cellOf(x0, y0), tg = cellOf(x1, y1);
-  if (grid[tg]) { tg = nearestFree(tg); if (tg < 0) return []; }
-  if (grid[sg]) { sg = nearestFree(sg); if (sg < 0) return []; }
-  if (sg === tg) return [[x1, y1]];
-  const open = [sg], came = new Map(), g = new Map([[sg, 0]]), f = new Map([[sg, h(sg, tg)]]);
-  const inOpen = new Set([sg]);
-  let guard = 0;
-  while (open.length && guard++ < 4000) {
-    let bi = 0;
-    for (let i = 1; i < open.length; i++) if ((f.get(open[i]) || 1e9) < (f.get(open[bi]) || 1e9)) bi = i;
-    const cur = open.splice(bi, 1)[0];
-    inOpen.delete(cur);
-    if (cur === tg) {
-      const path = [];
-      let n = cur;
-      while (n !== undefined) { const [cx, cy] = centerOf(n); path.push([cx, cy]); n = came.get(n); }
-      path.reverse();
-      path.push([x1, y1]);
-      return path;
-    }
-    const [cx, cy] = centerOf(cur);
-    for (const [dx, dy, cost] of DIRS) {
-      const nx = cx + dx * CELL, ny = cy + dy * CELL;
-      if (nx < 0 || ny < 0 || nx >= _world || ny >= _world) continue;
-      const ng = cellOf(nx, ny);
-      if (grid[ng]) continue;
-      if (dx && dy && (grid[cellOf(cx + dx * CELL, cy)] || grid[cellOf(cx, cy + dy * CELL)])) continue; // pas de coin coupé
-      const t = (g.get(cur) || 0) + cost * CELL;
-      if (t < (g.get(ng) ?? 1e9)) {
-        came.set(ng, cur); g.set(ng, t); f.set(ng, t + h(ng, tg));
-        if (!inOpen.has(ng)) { open.push(ng); inOpen.add(ng); }
-      }
-    }
-  }
-  return [];
-}
-function cellOf(x, y) { return Math.min(_GN - 1, Math.max(0, Math.floor(y / CELL))) * _GN + Math.min(_GN - 1, Math.max(0, Math.floor(x / CELL))); }
-function centerOf(c) { const gy = Math.floor(c / _GN); return [ (c % _GN) * CELL + CELL / 2, gy * CELL + CELL / 2 ]; }
-function h(a, b) { const [ax, ay] = centerOf(a), [bx, by] = centerOf(b); return Math.hypot(ax - bx, ay - by); }
-function nearestFree(c) {
-  const gy = Math.floor(c / _GN), gx = c % _GN;
-  for (let r = 1; r < 5; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
-    const nx = gx + dx, ny = gy + dy;
-    if (nx >= 0 && ny >= 0 && nx < _GN && ny < _GN && !grid[ny * _GN + nx]) return ny * _GN + nx;
-  }
-  return -1;
-}
-
-// Carte par défaut active tant qu'aucun match n'a activé la sienne.
-activateMap(buildDefaultMap());
+export const blockedAt = (x, y, r) => _defaultRt.blockedAt(x, y, r);
+export const moveCircle = (x, y, dx, dy, r) => _defaultRt.moveCircle(x, y, dx, dy, r);
+export const pointInBush = (x, y) => _defaultRt.pointInBush(x, y);
+export const rayWall = (x, y, ang, maxDist) => _defaultRt.rayWall(x, y, ang, maxDist);
+export const losClear = (x0, y0, x1, y1) => _defaultRt.losClear(x0, y0, x1, y1);
+export const findPath = (x0, y0, x1, y1) => _defaultRt.findPath(x0, y0, x1, y1);

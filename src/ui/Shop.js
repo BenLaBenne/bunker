@@ -1,6 +1,6 @@
-// src/ui/Shop.js — Écran BOUTIQUE OXIDE v2 : skins, emotes, tags. Achat en
-// pièces, équipement, et ÉDITEUR PIXEL intégré (PixelEditor partagé) pour
-// dessiner ses propres skins (24×24) et tags au sol (16×16).
+// src/ui/Shop.js — Écran BOUTIQUE OXIDE v2 : skins, CHAPEAUX, emotes, tags.
+// Achat en pièces, équipement, et ÉDITEUR PIXEL intégré (PixelEditor partagé)
+// pour dessiner ses propres skins (24×24) et tags au sol (16×16).
 import { api } from '../api.js';
 import { sfx } from '../audio.js';
 import { PixelEditor, drawingPreview } from './PixelEditor.js';
@@ -18,6 +18,7 @@ export class Shop {
       back: document.getElementById('btn-shop-back'),
       tabs: {
         skins: document.getElementById('stb-skins'),
+        hats: document.getElementById('stb-hats'),
         emotes: document.getElementById('stb-emotes'),
         tags: document.getElementById('stb-tags')
       },
@@ -63,14 +64,16 @@ export class Shop {
     const d = this.data;
     this.el.coins.textContent = `${d.coins} pièces`;
     for (const [n, btn] of Object.entries(this.el.tabs)) btn.classList.toggle('active', n === this.tab);
-    const kind = this.tab === 'skins' ? 'skin' : this.tab === 'emotes' ? 'emote' : 'tag';
+    const kind = this.tab === 'skins' ? 'skin' : this.tab === 'hats' ? 'hat'
+      : this.tab === 'emotes' ? 'emote' : 'tag';
     const items = d.catalog[this.tab] || [];
-    const customs = d.drawings.filter(x => x.kind === kind);
-    // 5 SLOTS équipables pour les emotes ET les tags (skin : un seul).
+    const customs = kind === 'skin' || kind === 'tag' ? d.drawings.filter(x => x.kind === kind) : [];
+    // 5 SLOTS équipables pour les emotes ET les tags (skin / chapeau : un seul).
     const eqList = kind === 'emote' ? (d.equipped.emotes || [])
       : kind === 'tag' ? (d.equipped.tags || (d.equipped.tag ? [d.equipped.tag] : []))
       : null;
-    const equipped = kind === 'skin' ? d.equipped.skin : null;
+    const equipped = kind === 'skin' ? d.equipped.skin
+      : kind === 'hat' ? (d.equipped.hat || 'none') : null;
     const slotsInfo = eqList ? `${eqList.length}/5 équipés` : '';
     this.el.body.innerHTML = `
       ${eqList ? `<div class="shop-slots">${kind === 'emote' ? 'EMOTES' : 'TAGS'} : ${slotsInfo}
@@ -90,6 +93,7 @@ export class Shop {
           </div>`;
         }).join('')}
       </div>
+      ${(kind === 'skin' || kind === 'tag') ? `
       <h3 class="shop-sub">Mes créations (${customs.length}/${d.customLimit[kind]})</h3>
       <div class="shop-grid">
         ${customs.map(c => {
@@ -110,7 +114,7 @@ export class Shop {
           <b>DESSINER</b>
           <span class="shop-price">${d.customCost[kind]} pièces</span>
         </div>
-      </div>`;
+      </div>` : ''}`;
   }
 
   // ================= ACTIONS =================
@@ -120,7 +124,8 @@ export class Shop {
     const act = actEl.dataset.act;
     try {
       if (act === 'buy') {
-        const kind = this.tab === 'skins' ? 'skin' : this.tab === 'emotes' ? 'emote' : 'tag';
+        const kind = this.tab === 'skins' ? 'skin' : this.tab === 'hats' ? 'hat'
+          : this.tab === 'emotes' ? 'emote' : 'tag';
         const res = await api.shopBuy(kind, actEl.dataset.id);
         this.data.coins = res.coins;
         this.data.owned = res.owned;
@@ -128,16 +133,18 @@ export class Shop {
         this.cb.toast('Achat effectué !');
         this.render();
       } else if (act === 'equip') {
-        const kind = this.tab === 'skins' ? 'skin' : this.tab === 'emotes' ? 'emote' : 'tag';
+        const kind = this.tab === 'skins' ? 'skin' : this.tab === 'hats' ? 'hat'
+          : this.tab === 'emotes' ? 'emote' : 'tag';
         const res = await api.shopEquip(kind, actEl.dataset.id);
         if (kind === 'skin') this.data.equipped.skin = res.equipped.skin;
+        if (kind === 'hat') this.data.equipped.hat = res.equipped.hat;
         if (kind === 'tag') {
           this.data.equipped.tag = res.equipped.tag;
           this.data.equipped.tags = res.equipped.tags;
         }
         if (kind === 'emote') this.data.equipped.emotes = res.equipped.emotes;
         sfx.play('click');
-        this.cb.toast('Équipé ! (5 slots max — tourne en jeu)');
+        this.cb.toast(kind === 'hat' ? 'Chapeau équipé !' : 'Équipé ! (5 slots max — tourne en jeu)');
         this.render();
         this.cb.onEquipped && this.cb.onEquipped(this.data.equipped);
       } else if (act === 'unequip') {

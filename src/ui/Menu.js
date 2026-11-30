@@ -190,13 +190,13 @@ export class Menu {
 
   // ================= DOCK PERSONNAGE (TOI + alliés) =================
   /** Aperçu de SON personnage dans le menu, avec les cosmétiques équipés
-   *  (skin preset OU dessin personnalisé) et le halo de la capacité. */
+   *  (skin preset OU dessin personnalisé), le CHAPEAU et le halo de la capacité. */
   setSelf(info) {
     this.selfInfo = info || null;
     this.renderDock();
   }
   /** Alliés en party — descripteurs autonomes du serveur :
-   *  {uname, cap, capColor, skin:{k:'none'|'preset'|'custom',…}, tags:[…]}. */
+   *  {uname, cap, capColor, skin:{…}, hat:{…}, tags:[…]} — chapeau inclus. */
   setParty(members) {
     this.partyMembers = Array.isArray(members) ? members : [];
     this.renderDock();
@@ -209,7 +209,8 @@ export class Menu {
     for (const m of this.partyMembers) {
       if (!m || !m.uname) continue;
       if (this.selfInfo && m.uname === this.selfInfo.uname) continue;
-      rows.push({ uname: m.uname, capColor: m.capColor, skinDesc: m.skin || { k: 'none' }, you: false });
+      rows.push({ uname: m.uname, capColor: m.capColor, skinDesc: m.skin || { k: 'none' },
+        hatDesc: m.hat || { k: 'none' }, you: false });
     }
     dock.hidden = !rows.length;
     if (!rows.length) { dock.innerHTML = ''; return; }
@@ -221,7 +222,7 @@ export class Menu {
       </div>`).join('');
     dock.querySelectorAll('.char-canvas-slot').forEach((slot, i) => {
       const c = characterCanvas(84);
-      drawCharacter(c, { skin: rows[i].skinDesc, capColor: rows[i].capColor });
+      drawCharacter(c, { skin: rows[i].skinDesc, capColor: rows[i].capColor, hat: rows[i].hatDesc });
       slot.appendChild(c);
     });
   }

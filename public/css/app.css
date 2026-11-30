@@ -441,6 +441,36 @@ body {
 .shop-art.art-carbon::before { content: '⬢'; color: #3a3f4a; }
 .shop-art.art-gold::before { content: '👑'; }
 .shop-art.art-void::before { content: '🌀'; color: #c46bff; }
+/* Chapeaux (cosmétiques portés sur la tête) */
+.shop-art.art-cap::before { content: '🧢'; }
+.shop-art.art-antenna::before { content: '📡'; }
+.shop-art.art-bandana::before { content: '🎀'; color: #ff5a3c; }
+.shop-art.art-helmet::before { content: '⛑'; color: #9fb0c4; }
+.shop-art.art-tophat::before { content: '🎩'; }
+.shop-art.art-horns::before { content: '😈'; }
+.shop-art.art-halo::before { content: '😇'; color: #ffd23e; }
+.shop-art.art-crown::before { content: '👑'; color: #ffd23e; }
+.shop-art.art-none::before { content: '∅'; color: var(--muted); }
+
+/* ---------- PANNEAU D'INVITATION EN PARTIE (WebSocket) ---------- */
+/* Visible sur TOUS les écrans (menu, boutique, files…) — z-index au-dessus du
+   canvas et des sections. Sans ces styles le panneau était invisible : c'est
+   pourquoi les invitations semblaient « ne jamais arriver ». */
+#invite-panel {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+  z-index: 9000;
+  display: flex; align-items: center; gap: 14px;
+  background: linear-gradient(180deg, #1c1710, #14100c);
+  border: 2px solid var(--accent);
+  border-radius: 14px;
+  padding: 14px 18px;
+  box-shadow: 0 10px 34px rgba(0,0,0,.55), 0 0 0 1px rgba(255,122,30,.25) inset;
+  animation: invite-in .25s cubic-bezier(.2,1.4,.4,1);
+}
+#invite-panel[hidden] { display: none; }
+#invite-panel b { color: var(--accent-2); font-family: var(--stencil, Arial); font-size: 15px; letter-spacing: .03em; }
+#invite-panel .invite-actions { display: flex; gap: 8px; }
+@keyframes invite-in { from { opacity: 0; transform: translate(-50%, 14px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 /* ---------- News & amis ---------- */
 .news-item {

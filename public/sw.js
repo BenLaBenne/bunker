@@ -1,6 +1,6 @@
 // public/sw.js — Service Worker : navigation + modules en réseau-first (une
 // mise à jour = visible immédiatement), gros assets en cache-first.
-const VERSION = 'oxide-v8';   // bump : multi-parties, cosmétiques (dock menu + 5 emotes/tags), dégâts admin, WebGL context-lost
+const VERSION = 'oxide-v9';   // bump v2.3 : runtime de collision PAR match (plusieurs parties simultanées fiables), spawns par équipe côte à côte, dégâts d'impact sur TOUTES les grenades, armes spéciales retirées, CHAPEAUX (boutique + en jeu), invitations en partie fiables (WS dès le menu + panneau stylé), prédiction de mouvement exacte
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/', '/index.html', '/css/app.css', '/vendor/pixi.min.js', '/manifest.webmanifest',

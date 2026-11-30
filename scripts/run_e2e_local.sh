@@ -23,10 +23,11 @@ node scripts/test_migration_v2.js || FAILED=1
 step "2/6 — Mécaniques (capacités : attaques + supers)"
 node scripts/test_capacities.js || FAILED=1
 
-step "3/6 — Mécaniques (équipes, seconde vie, grenades, vision)"
+step "3/7 — Mécaniques (équipes, spawns, grenades, vision)"
 node scripts/test_v6_core.js || FAILED=1
+node scripts/test_grenade_dmg.js || FAILED=1
 
-step "4/6 — WebSocket (party 2v2, grenades only, tir)"
+step "4/7 — WebSocket (party 2v2, grenades only, tir)"
 node scripts/test_v6_ws.js || FAILED=1
 
 step "5/6 — Correctifs admin (maps v2 + capacités)"

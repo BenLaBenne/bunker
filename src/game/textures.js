@@ -33,7 +33,10 @@ export const PX_LOGICAL = {
   bullet: [48, 48], bullet_lob: [48, 48], bullet_rail: [88, 40], bullet_dart: [32, 32],
   crate: [56, 56], cube: [40, 40],
   loot_smoke: [48, 48], loot_flash: [48, 48], loot_glue: [48, 48], loot_fire: [48, 48],
-  loot_w_rapid: [48, 48], loot_w_heavy: [48, 48], loot_w_reach: [48, 48]
+  loot_w_rapid: [48, 48], loot_w_heavy: [48, 48], loot_w_reach: [48, 48],
+  // Chapeaux (cosmétiques) — redessinables par l'admin (pixel art)
+  hat_cap: [44, 30], hat_antenna: [40, 34], hat_bandana: [44, 24], hat_helmet: [44, 30],
+  hat_tophat: [44, 34], hat_horns: [48, 26], hat_halo: [44, 22], hat_crown: [44, 26]
 };
 
 /** Couleurs « monde » par défaut (Direction Artistique OXIDE). */
@@ -639,6 +642,81 @@ export function makeTextures(app, overrides = null) {
     g.moveTo(20, 54).lineTo(14, 66).lineTo(30, 54).closePath().fill({ color: 0x0e1116, alpha: 0.85 });
     T.emote_bubble = gen(g);
   }
+
+  // ================= CHAPEAUX (cosmétiques portés sur la tête) =================
+  // Dessinés centrés (24,24) — le renderer les pose AU-DESSUS du corps, entre
+  // la tête et le halo de capacité. Visibles en jeu ET dans le dock du menu
+  // (aperçu 2D reproduit les mêmes formes — voir ui/preview.js).
+  const hatTex = (id, draw) => {
+    const g = new PIXI.Graphics();
+    draw(g);
+    T['hat_' + id] = gen(g);
+  };
+  // Casquette : dôme acier + visière rouille tournée vers la droite
+  hatTex('cap', (g) => {
+    g.circle(24, 22, 13).fill({ color: 0x465062, alpha: 0.9 });
+    g.circle(24, 20, 12).fill(0x5a6577);
+    g.roundRect(22, 24, 20, 7, 3).fill(0xff7a1e);
+    g.roundRect(22, 24, 20, 7, 3).stroke({ width: 2, color: 0x0e1116 });
+    g.circle(24, 12, 3.5).fill(0xff9d2e);
+  });
+  // Antenne : dôme + tige + boule clignotante
+  hatTex('antenna', (g) => {
+    g.circle(24, 28, 11).fill(0x465062);
+    g.circle(24, 27, 9).fill(0x5a6577);
+    g.moveTo(24, 18).lineTo(24, 4).stroke({ width: 3, color: 0x8a94a3 });
+    g.circle(24, 4, 5).fill(0x3adcd4);
+    g.circle(24, 4, 5).stroke({ width: 2, color: 0x0e1116 });
+    g.circle(22, 2.5, 2).fill(0x9df2ec);
+  });
+  // Bandana : bande rouille + nœuds
+  hatTex('bandana', (g) => {
+    g.roundRect(11, 16, 26, 10, 4).fill(0xff5a3c);
+    g.roundRect(11, 16, 26, 10, 4).stroke({ width: 2, color: 0x0e1116 });
+    g.moveTo(11, 20).lineTo(2, 14).lineTo(5, 22).closePath().fill(0xff5a3c);
+    g.moveTo(11, 23).lineTo(3, 27).lineTo(8, 29).closePath().fill(0xff7a1e);
+    for (const [x, y] of [[16, 21], [24, 21], [32, 21]]) g.circle(x, y, 1.6).fill(0xffd23e);
+  });
+  // Casque soudé : dôme épais + fente de visière + rivets
+  hatTex('helmet', (g) => {
+    g.circle(24, 22, 14).fill(0x39404e);
+    g.circle(24, 21, 12).fill(0x515a6b);
+    g.roundRect(16, 22, 16, 5, 2).fill(0x0e1116);
+    for (const [x, y] of [[13, 15], [35, 15], [24, 10]]) g.circle(x, y, 2).fill(0xff9d2e);
+    g.circle(24, 22, 14).stroke({ width: 2, color: 0x0e1116 });
+  });
+  // Haut de forme : cylindre noir + bande rouille + rebord
+  hatTex('tophat', (g) => {
+    g.roundRect(12, 28, 24, 4, 2).fill(0x14161c);
+    g.roundRect(15, 6, 18, 23, 2).fill(0x1d2028);
+    g.rect(15, 20, 18, 5).fill(0xff7a1e);
+    g.roundRect(15, 6, 18, 23, 2).stroke({ width: 2, color: 0x39404e });
+    g.roundRect(12, 28, 24, 4, 2).stroke({ width: 2, color: 0x0e1116 });
+  });
+  // Cornes : deux crochets os sur un petit bandeau
+  hatTex('horns', (g) => {
+    g.roundRect(14, 26, 20, 6, 3).fill(0x2a2f38);
+    g.moveTo(16, 26).lineTo(8, 10).lineTo(16, 16).closePath().fill(0xe8ecf2);
+    g.moveTo(32, 26).lineTo(40, 10).lineTo(32, 16).closePath().fill(0xe8ecf2);
+    g.moveTo(16, 26).lineTo(8, 10).stroke({ width: 2, color: 0x8a94a3 });
+    g.moveTo(32, 26).lineTo(40, 10).stroke({ width: 2, color: 0x8a94a3 });
+  });
+  // Halo d'acier : anneau doré flottant (comme le halo de capacité, en or)
+  hatTex('halo', (g) => {
+    g.circle(24, 16, 13).stroke({ width: 5, color: 0xffd23e });
+    g.circle(24, 16, 13).stroke({ width: 2, color: 0xfff3d6 });
+  });
+  // Couronne : 3 pointes + gemmes (comme le tag crown, en miniature)
+  hatTex('crown', (g) => {
+    g.moveTo(12, 30).lineTo(12, 14).lineTo(20, 22).lineTo(24, 10).lineTo(28, 22)
+      .lineTo(36, 14).lineTo(36, 30).closePath().fill(0xffd23e);
+    g.rect(12, 28, 24, 5).fill(0xff9d2e);
+    g.circle(24, 12, 2.5).fill(0xff5a7a);
+    g.circle(13, 15, 2).fill(0x3adcd4);
+    g.circle(35, 15, 2).fill(0x5ede6b);
+    g.moveTo(12, 30).lineTo(12, 14).lineTo(20, 22).lineTo(24, 10).lineTo(28, 22)
+      .lineTo(36, 14).lineTo(36, 30).closePath().stroke({ width: 2, color: 0x0e1116 });
+  });
 
   // ================= LOOT (grenades + armes au sol) =================
   const lootGren = (id, bodyColor, glowColor, mark) => {

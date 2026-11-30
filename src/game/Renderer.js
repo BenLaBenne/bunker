@@ -197,6 +197,15 @@ export class Renderer {
       const nose = new PIXI.Sprite(this.tex.nose);
       nose.anchor.set(0, 0.5);
       nose.scale.set(this.pxFit('nose'));
+      // ---- CHAPEAU (cosmétique) : posé sur le dessus du corps, ne tourne PAS
+      // avec la visée — visible pour tout le monde, y compris les alliés ----
+      let hat = null;
+      const hatDesc = r.hat || { k: 'none' };
+      if (hatDesc.k === 'preset' && this.tex['hat_' + hatDesc.id]) {
+        hat = new PIXI.Sprite(this.tex['hat_' + hatDesc.id]);
+        hat.anchor.set(0.5);
+        hat.scale.set(this.pxFit('hat_' + hatDesc.id));
+      }
       // Arme : texture par TYPE d'attaque de la capacité
       const C = capsById ? capsById.get(r.cap) : null;
       const attackKind = C && C.attack ? C.attack.kind : 'single';
@@ -231,9 +240,10 @@ export class Renderer {
       name.anchor.set(0.5); name.y = -74; name.resolution = 2;
       const hp = new PIXI.Graphics();
       hp.y = -30;
-      c.addChild(shadow, base, body, ...(pattern ? [pattern] : []), gun, nose, halo, flash, ready, pois, shieldG, hp, name);
+      c.addChild(shadow, base, body, ...(pattern ? [pattern] : []), gun, nose,
+        ...(hat ? [hat] : []), halo, flash, ready, pois, shieldG, hp, name);
       this.layers.units.addChild(c);
-      this.unitViews.set(r.id, { container: c, body, gun, nose, halo, flash, ready, pois, shieldG, hp, name,
+      this.unitViews.set(r.id, { container: c, body, gun, nose, hat, halo, flash, ready, pois, shieldG, hp, name,
         shadow, base, pattern, id: r.id, bot: r.bot,
         team: r.team, emotes: r.emotes || [], baseScale: body.scale.x, gunScale: gunK,
         flashT: 0, x: -100, y: -100 });
@@ -410,6 +420,12 @@ export class Renderer {
       v.halo.position.set(0, -58 * crouch);
       v.halo.scale.set(0.5 + 0.03 * Math.sin(this.t * 3 + st.id));
       v.halo.alpha = st.downed ? 0.35 : 0.95;
+      // chapeau : suit le corps (descend accroupi, oscille légèrement en marche)
+      if (v.hat) {
+        v.hat.visible = !st.downed;
+        v.hat.position.set(0, -33 * crouch + Math.sin(this.t * 7 + st.id) * (st.bush ? 0 : 1.4));
+        v.hat.rotation = Math.sin(this.t * 5 + st.id) * 0.06;
+      }
       // buisson : translucide (le serveur n'envoie QUE les unités visibles)
       let alpha = 1;
       if (st.bush) {

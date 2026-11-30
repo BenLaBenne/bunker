@@ -3,19 +3,23 @@
 // la dernière debout gagne. SECONDE VIE partout : la 1re « mort » met À TERRE
 // (accroupi 5 s) ; touché pendant le compte à rebours = élimination, sinon
 // relevé avec 40 % de PV. Zone d'oxyde qui se referme dans tous les modes.
-// Chaque unité porte une CAPACITÉ (capacities.js) qui peut tout modifier :
-// attaque (tir / pompe / lob / mêlée / dards) avec EFFETS SPÉCIAUX (poison,
-// brûlure, ralenti, étourdi) et super. LOOT au sol (armes + grenades) sauf en
-// GRENADES ONLY : là, le bouton TIR lance des grenades inépuisables.
+// Chaque unité porte une CAPACITÉ (capacities.js) : tir de base IDENTIQUE pour
+// tous + POUVOIR spécial (invisibilité, bouclier…). Loot au sol : GRENADES
+// UNIQUEMENT (plus d'armes spéciales — retirées v2.3). En GRENADES ONLY : le
+// bouton TIR lance des grenades inépuisables. TOUTES les grenades infligent
+// des DÉGÂTS D'IMPACT en plus de leur effet (fumigène, flash, glue, feu).
 // SYSTÈME DE MEMBRES : chaque quart de vie perdu coûte un bras (attaque moins
 // rapide et moins loin) ou une jambe (déplacement ralenti).
 // Buissons façon BrawlStars : chaque joueur ne reçoit que ce qu'il VOIT
 // (snapshot filtré par destinataire — buissons + fumigènes + aveuglement).
-// Emotes et tags au sol diffusés en events. 30 Hz, snapshots JSON compacts 15 Hz.
+// SPAWNS PAR ÉQUIPE : îlot compact (équipiers CÔTE À CÔTE), deux îlots opposés.
+// Runtime de collision PAR MATCH (MapRuntime) → plusieurs parties simultanées
+// sans jamais partager murs/caisses/buissons. Emotes et tags diffusés en events.
+// 30 Hz, snapshots JSON compacts 15 Hz.
 
 import { CFG, MODES, TEAM_COLORS, LOOT_KINDS, LOOT_WEIGHTS } from './const.js';
 import { CAPACITIES, capacityById, trophiesForRank } from './capacities.js';
-import { buildDefaultMap, activateMap, moveCircle, pointInBush, rayWall, losClear, blockedAt } from './map.js';
+import { buildDefaultMap, MapRuntime } from './map.js';
 import { Bots } from './Bots.js';
 
 const TAU = Math.PI * 2;
@@ -26,7 +30,7 @@ const clamp01 = v => Math.max(0.2, Math.min(1, v));
 
 const KIND_IDX = { p: 0, lob: 1, rail: 2, dart: 3 };   // encodage compact des balles
 const GREN_IDX = { smoke: 1, flash: 2, glue: 3, fire: 4 };
-const GUN_IDX = { rapid: 1, heavy: 2, reach: 3 };
+const GREN_TYPES = ['smoke', 'flash', 'glue', 'fire'];
 
 // Bits de flags du snapshot (états visibles par le client)
 export const FL = {
@@ -37,8 +41,6 @@ export const FL = {
   INVISIBLE: 4096,  // CAMOUFLAGE actif (rendu translucide pour soi/alliés)
   SHIELD: 8192      // BOUCLIER actif (anneau doré)
 };
-
-const GREN_TYPES = ['smoke', 'flash', 'glue', 'fire'];
 
 function weightedKind() {
   const total = LOOT_WEIGHTS.reduce((s, w) => s + w, 0);
@@ -66,9 +68,9 @@ export class Match {
     this.mapDef = mapDef || buildDefaultMap();
     this.cx = this.mapDef.center || 1200;      // centre du monde (cartes 2400..3600)
     this.cy = this.mapDef.center || 1200;
-    // Caisses vivantes : les MÊMES références sont activées côté collisions
+    // Caisses vivantes de CE match — chaque match possède son runtime de
+    // collision (MapRuntime ci-dessous), PLUS d'état global partagé.
     this.crates = this.mapDef.crates.map((c, i) => ({ id: i, x: c.x, y: c.y, hp: CFG.CRATE_HP, cubes: c.cubes || 1 }));
-    activateMap(this.mapDef, this.crates);
     this.events = [];
     const r0 = this.cx - CFG.WALL_T;
     this.zone = { x: this.cx, y: this.cy, r: r0, r0, st: 0 };
@@ -83,6 +85,14 @@ export class Match {
     this.smokes = [];
     this.fires = [];
     this.loot = [];
+
+    // RUNTIME DE COLLISION DE CE match (murs + buissons + caisses vivantes) :
+    // plusieurs parties simultanées ne partagent plus aucune carte.
+    this.mrt = new MapRuntime(this.mapDef.walls, this.mapDef.bushes || [],
+      this.crates, this.mapDef.world);
+    // Positions de spawn PAR ÉQUIPE (îlots compacts opposés) — indexées par
+    // l'ordre d'ajout des unités (équipe 0 puis équipe 1).
+    this.spawnPos = [];
 
     this.buildTeams(humans);
     if (!this.M.grenOnly) this.spawnLoot();
@@ -124,9 +134,9 @@ export class Match {
 
     // 3) Bots : complète chaque équipe jusqu'à perTeam
     const specs = [];
-    let colorIdx = 0, spawnIdx = 0;
+    let colorIdx = 0;
     const pushUnit = (spec, team) => {
-      specs.push({ ...spec, team, colorIdx: colorIdx % 10, spawn: spawnIdx++ });
+      specs.push({ ...spec, team, colorIdx: colorIdx % 10 });
       colorIdx++;
     };
     const nextBot = () => ({ userId: null, uname: '', isBot: true, human: null,
@@ -136,8 +146,41 @@ export class Match {
       for (let k = teams[t].length; k < perTeam; k++) pushUnit(nextBot(), t);
     }
 
-    // Les spawns sont contigus par équipe → les équipiers apparaissent ensemble
+    // SPAWNS PAR ÉQUIPE : chaque équipe obtient un ÎLOT COMPACT (équipiers
+    // côte à côte), les deux îlots étant OPPOSÉS (nord / sud). Avant, les
+    // spawns étaient répartis à 36° sur un cercle → les équipiers apparaissaient
+    // à ~600 px les uns des autres (« on ne voit pas nos coéquipiers »).
+    const perTeamN = [0, 0];
+    for (const s of specs) perTeamN[s.team]++;
+    const kOf = [0, 0];
+    this.spawnPos = [];
+    for (const spec of specs) {
+      spec.spawn = this.spawnPos.length;
+      this.spawnPos.push(this.teamSpawnPos(spec.team, kOf[spec.team]++, perTeamN[spec.team]));
+    }
     for (const spec of specs) this.addUnit(spec, spec.spawn);
+  }
+
+  /** Position de spawn d'un membre d'équipe : îlot compact autour du pôle de
+   *  l'équipe (0 = nord, 1 = sud), espacés de 58 px, hors murs/caisses. */
+  teamSpawnPos(team, k, n) {
+    const base = team === 0 ? -Math.PI / 2 : Math.PI / 2;   // nord / sud
+    const R = (this.mapDef.world || CFG.WORLD) * 0.36;
+    const off = (k - (n - 1) / 2) * 58;
+    const bx = this.cx + Math.cos(base) * R;
+    const by = this.cy + Math.sin(base) * R;
+    // Décalage le long de la tangente (ligne de spawn perpendiculaire au pôle)
+    const x = bx + Math.cos(base + Math.PI / 2) * off;
+    const y = by + Math.sin(base + Math.PI / 2) * off;
+    const [fx, fy] = this.freeSpotNear(x, y);
+    // Sécurité : jamais deux spawns identiques superposés
+    for (const [px, py] of this.spawnPos) {
+      if (Math.hypot(px - fx, py - fy) < 40) {
+        const a = Math.atan2(fy - this.cy, fx - this.cx) + 0.09;
+        return this.freeSpotNear(this.cx + Math.cos(a) * R, this.cy + Math.sin(a) * R);
+      }
+    }
+    return [Math.round(fx), Math.round(fy)];
   }
 
   /** Installe le loot (grenades + armes) sur les spots de la carte. */
@@ -152,8 +195,9 @@ export class Match {
 
   addUnit(spec, spawnIdx) {
     const C = capacityById(spec.cap || 'fusion');
-    const sp = this.mapDef.spawns;
-    const [x, y] = sp[spawnIdx % sp.length];
+    const [x, y] = (this.spawnPos && this.spawnPos[spawnIdx])
+      ? this.spawnPos[spawnIdx]
+      : (this.mapDef.spawns[spawnIdx % this.mapDef.spawns.length] || [this.cx, this.cy]);
     const u = {
       id: this.nextId++,
       uname: spec.uname || ('Bot-' + this.nextId),
@@ -164,6 +208,7 @@ export class Match {
       team: spec.team || 0,
       colorIdx: spec.colorIdx || 0,
       skin: spec.skin || null, tag: spec.tag || null, tags: spec.tags || [], emotes: spec.emotes || [],
+      hat: spec.hat || null,
       x, y, ang: Math.atan2(this.cy - y, this.cx - x),
       vx: 0, vy: 0,
       hp: C.hp, mhp: C.hp, dmgMult: 1,
@@ -187,7 +232,6 @@ export class Match {
       // --- Grenades + arme ramassée ---
       gren: { smoke: 0, flash: 0, glue: 0, fire: 0 },
       grenSel: 'smoke', grenCd: 0,
-      gun: null,                        // {kind:'rapid'|'heavy'|'reach', t}
       dash: null, leap: null,
       dead: false, deathT: 0, rank: 0, kills: 0, deaths: 0, dmgDealt: 0, lastDmgT: -99, survivedS: 0,
       inBush: false, moved: false,
@@ -235,7 +279,6 @@ export class Match {
       u.sprintT = Math.max(0, u.sprintT - dt);
       u.rageT = Math.max(0, u.rageT - dt);
       if (u.shieldT > 0) { u.shieldT -= dt; if (u.shieldT <= 0) u.shield = 0; }
-      if (u.gun) { u.gun.t -= dt; if (u.gun.t <= 0) u.gun = null; }
       if (u.downed) {                         // à terre : immobile, compte à rebours
         u.downT -= dt;
         if (u.downT <= 0.02) this.revive(u);   // epsilon anti-dérive flottante
@@ -244,7 +287,7 @@ export class Match {
       if (u.stunT > 0) {                       // étourdi : ne bouge pas
         u.stunT = Math.max(0, u.stunT - dt);
         u.vx = 0; u.vy = 0; u.moved = false;
-        u.inBush = pointInBush(u.x, u.y);
+        u.inBush = this.mrt.pointInBush(u.x, u.y);
         continue;
       }
       const m = Math.hypot(u.in.mx, u.in.my);
@@ -254,12 +297,12 @@ export class Match {
           (u.sprintT > 0 ? u.sprintMult : 1);                                               // TURBO
         const s = Math.min(1, m) * spd * dt / m;
         dx = u.in.mx * s; dy = u.in.my * s;
-        const [nx, ny] = moveCircle(u.x, u.y, dx, dy, CFG.UNIT_R);
+        const [nx, ny] = this.mrt.moveCircle(u.x, u.y, dx, dy, CFG.UNIT_R);
         u.vx = (nx - u.x) / dt; u.vy = (ny - u.y) / dt;
         u.x = nx; u.y = ny;
         u.moved = true;
       } else { u.vx = 0; u.vy = 0; u.moved = false; }
-      u.inBush = pointInBush(u.x, u.y);
+      u.inBush = this.mrt.pointInBush(u.x, u.y);
     }
     this.separateUnits();
 
@@ -347,8 +390,8 @@ export class Match {
         if (d > min || d === 0) { if (d === 0) b.x += 1; continue; }
         const push = (min - d) / 2;
         dx /= d; dy /= d;
-        const [ax, ay] = moveCircle(a.x, a.y, -dx * push, -dy * push, CFG.UNIT_R);
-        const [bx, by] = moveCircle(b.x, b.y, dx * push, dy * push, CFG.UNIT_R);
+        const [ax, ay] = this.mrt.moveCircle(a.x, a.y, -dx * push, -dy * push, CFG.UNIT_R);
+        const [bx, by] = this.mrt.moveCircle(b.x, b.y, dx * push, dy * push, CFG.UNIT_R);
         a.x = ax; a.y = ay; b.x = bx; b.y = by;
       }
     }
@@ -368,7 +411,7 @@ export class Match {
     for (const s of this.smokes) {
       if (Math.hypot(u.x - s.x, u.y - s.y) < s.r && dist(u, v) > 150) return false;
     }
-    if (!u.inBush) return true;
+    if (!this.mrt.pointInBush(u.x, u.y)) return true;
     if (u.revealT > 0) return true;
     return dist(u, v) <= CFG.BUSH_REVEAL_R;
   }
@@ -404,7 +447,8 @@ export class Match {
     }
   }
 
-  /** Attaque EFFECTIVE : modifiée par SURCHAUFFE, les bras restants + l'arme ramassée. */
+  /** Attaque EFFECTIVE : modifiée par SURCHAUFFE et les bras restants.
+   *  (Plus d'« arme spéciale » ramassée : le tir de base est le même pour tous.) */
   effAtk(u) {
     const A = u.C.attack;
     // Sans bras : seule une attaque de crise au corps à corps est possible
@@ -420,11 +464,6 @@ export class Match {
     const a = { ...A, cd: A.cd * armCd, range: Math.round(A.range * armRng),
       dmg: rage ? Math.round(A.dmg * u.rageDmg) : A.dmg };
     if (a.radius) a.radius = Math.round(a.radius * armRng);
-    if (u.gun) {
-      if (u.gun.kind === 'rapid') a.cd *= 0.55;
-      if (u.gun.kind === 'heavy') a.dmg = Math.round(a.dmg * 1.4);
-      if (u.gun.kind === 'reach') { a.range = Math.round(a.range * 1.35); if (a.speed) a.speed = Math.round(a.speed * 1.25); }
-    }
     return a;
   }
 
@@ -443,7 +482,7 @@ export class Match {
       const to = Math.atan2(t.y - u.y, t.x - u.x);
       const diff = Math.abs(norm(to - aim));
       if (diff > CFG.ASSIST_CONE) continue;
-      if (F.kind !== 'lob' && F.kind !== 'melee' && !losClear(u.x, u.y, t.x, t.y)) continue;
+      if (F.kind !== 'lob' && F.kind !== 'melee' && !this.mrt.losClear(u.x, u.y, t.x, t.y)) continue;
       if (diff < bestScore) { bestScore = diff; best = t; }
     }
     if (!best) return aim;
@@ -498,7 +537,7 @@ export class Match {
       if (d > F.radius + CFG.HIT_R) continue;
       const diff = Math.abs(norm(Math.atan2(t.y - u.y, t.x - u.x) - aim));
       if (diff > F.arc / 2 + 0.15) continue;
-      if (!losClear(u.x, u.y, t.x, t.y)) continue;
+      if (!this.mrt.losClear(u.x, u.y, t.x, t.y)) continue;
       this.damage(t, Math.round(F.dmg * u.dmgMult), u);
       this.applyEffect(t, F.effect, u);
     }
@@ -542,7 +581,10 @@ export class Match {
   }
 
   /** Lancer d'une grenade du type sélectionné (message WS {t:'n', ax, ay, ad}).
-   *  Tous les modes : stock issu du loot. GRENADES ONLY : stock infini. */
+   *  Tous les modes : stock issu du loot. GRENADES ONLY : stock infini.
+   *  TOUTES les grenades font des DÉGÂTS D'IMPACT (CFG.GRENADE.dmg[type])
+   *  en plus de leur rôle (fumigène masque, flash aveugle, glue ralentit,
+   *  feu brûle). */
   throwGrenade(u, ang, ad) {
     if (this.state === 'end' || u.dead || u.downed || u.stunT > 0 || u.dash || u.leap) return;
     if (u.grenCd > 0) return;
@@ -576,16 +618,37 @@ export class Match {
     const owner = this.units.find(u => u.id === b.owner);
     const G = CFG.GRENADE;
     const type = b.gren;
-    this.events.push({ e: 'boom', x: Math.round(b.x), y: Math.round(b.y), r: 30, gren: GREN_IDX[type] || 0 });
+    // RAYON D'IMPACT commun (dégâts) — la zone d'effet propre au type vient ensuite
+    const IR = CFG.GRENADE.impactR;
+    this.events.push({ e: 'boom', x: Math.round(b.x), y: Math.round(b.y), r: IR, gren: GREN_IDX[type] || 0 });
+    // ---- DÉGÂTS D'IMPACT pour TOUTES les grenades (demande v2.3) ----
+    const impact = (G.dmg && G.dmg[type]) || 0;
+    if (impact > 0) {
+      for (const t of this.units) {
+        if (t.dead || t === owner || t.leap) continue;
+        const d = dist(b, t);
+        if (d < IR + CFG.HIT_R) {
+          const fall = 1 - 0.4 * (d / (IR + CFG.HIT_R));
+          this.damage(t, Math.round(impact * fall * (owner ? owner.dmgMult : 1)), owner);
+        }
+      }
+      // Les grenades cassent aussi les caisses
+      for (const c of this.crates) {
+        if (c.hp > 0 && Math.hypot(c.x - b.x, c.y - b.y) < IR + CFG.CRATE_R) {
+          this.hitCrate(c, impact * (owner ? owner.dmgMult : 1), owner);
+        }
+      }
+    }
+    // ---- RÔLE propre au type (en PLUS des dégâts) ----
     if (type === 'smoke') {
       this.smokes.push({ id: this.nextId++, x: b.x, y: b.y, r: G.smoke.r, t: G.smoke.t });
       if (this.smokes.length > 3) this.smokes.shift();
       this.events.push({ e: 'smoke', x: Math.round(b.x), y: Math.round(b.y), r: G.smoke.r });
     } else if (type === 'flash') {
       for (const t of this.units) {
-        if (t.dead) continue;
+        if (t.dead || t === owner) continue;
         const d = dist(b, t);
-        if (d < 120 || (d < G.flash.r && losClear(b.x, b.y, t.x, t.y))) {
+        if (d < 120 || (d < G.flash.r && this.mrt.losClear(b.x, b.y, t.x, t.y))) {
           t.blindT = Math.max(t.blindT, G.flash.t);
           this.events.push({ e: 'hit', x: Math.round(t.x), y: Math.round(t.y), d: 0, v: t.id, k: b.owner, f: 1 });
         }
@@ -670,7 +733,7 @@ export class Match {
         const [bx, by] = this.freeSpotNear(u.x + Math.cos(aim) * P.dist, u.y + Math.sin(aim) * P.dist);
         u.x = bx; u.y = by;
         u.vx = 0; u.vy = 0;
-        u.inBush = pointInBush(u.x, u.y);
+        u.inBush = this.mrt.pointInBush(u.x, u.y);
         this.events.push({ e: 'power', id: u.id, k: 'blink', x: x0, y: y0,
           x1: Math.round(bx), y1: Math.round(by) });
         break;
@@ -678,13 +741,13 @@ export class Match {
     }
   }
 
-  /** Trouve une position libre proche (atterrissage du saut). */
+  /** Trouve une position libre proche (atterrissage du saut / spawn). */
   freeSpotNear(x, y) {
-    if (!blockedAt(x, y, CFG.UNIT_R)) return [x, y];
+    if (!this.mrt.blockedAt(x, y, CFG.UNIT_R)) return [x, y];
     for (let r = 30; r <= 150; r += 30) {
       for (let a = 0; a < TAU; a += TAU / 8) {
         const nx = x + Math.cos(a) * r, ny = y + Math.sin(a) * r;
-        if (!blockedAt(nx, ny, CFG.UNIT_R)) return [nx, ny];
+        if (!this.mrt.blockedAt(nx, ny, CFG.UNIT_R)) return [nx, ny];
       }
     }
     return [x, y];
@@ -786,7 +849,7 @@ export class Match {
 
         // Les grenades lobées passent au-dessus de tout
         if (b.kind !== 'lob') {
-          const wd = rayWall(b.x, b.y, b.ang, sub + 4);
+          const wd = this.mrt.rayWall(b.x, b.y, b.ang, sub + 4);
           if (wd < sub + 2) {
             hit = true;
             b.x -= Math.cos(b.ang) * 2; b.y -= Math.sin(b.ang) * 2;
@@ -944,7 +1007,7 @@ export class Match {
     }
   }
 
-  // ---------------- LOOT ----------------
+  // ---------------- LOOT (GRENADES uniquement — armes spéciales retirées) ----------------
   pickLoot() {
     for (const u of this.units) {
       if (u.dead || u.downed) continue;
@@ -952,12 +1015,10 @@ export class Match {
         const l = this.loot[i];
         if ((u.x - l.x) ** 2 + (u.y - l.y) ** 2 < CFG.CUBE_PICK_R ** 2) {
           this.loot.splice(i, 1);
-          if (l.kind.startsWith('g_')) {
-            const t = l.kind.slice(2);
+          const t = l.kind.startsWith('g_') ? l.kind.slice(2) : 'smoke';
+          if (GREN_TYPES.includes(t)) {
             u.gren[t] = Math.min(CFG.GRENADE.cap, u.gren[t] + CFG.GRENADE.pickN);
             u.grenSel = t;
-          } else {
-            u.gun = { kind: l.kind.slice(2), t: CFG.GUN_BUFF_T };
           }
           this.events.push({ e: 'loot', p: u.id, id: l.id, x: l.x, y: l.y, k: l.kind });
         }
@@ -1032,6 +1093,15 @@ export class Match {
     };
   }
 
+  /** Multiplicateur de vitesse effectif d'une unité (jambes × ralenti × turbo).
+   *  Partagé avec le client ([18] du snapshot) pour une prédiction exacte. */
+  effSpeedMult(u) {
+    if (u.legs <= 0) return 0;
+    return this.legMult(u) *
+      (u.slowT > 0 ? (1 - u.slowPct) : 1) *
+      (u.sprintT > 0 ? u.sprintMult : 1);
+  }
+
   // ---------------- SNAPSHOT (filtré par destinataire) ----------------
   /** Consomme la file d'events (diffusée à TOUS les destinataires du tick). */
   takeEvents() { const e = this.events; this.events = []; return e; }
@@ -1070,9 +1140,13 @@ export class Match {
         u.ammo, Math.round(u.cd * 100), Math.round(u.ammoT * 100),
         u.kills, u.team,
         u.arms * 4 + u.legs,                  // [14] membres (bras×4 + jambes)
-        u.gun ? (GUN_IDX[u.gun.kind] || 0) : 0, // [15] arme ramassée
+        0,                                    // [15] OBSOLETE (armes spéciales retirées)
         u.downed ? Math.ceil(u.downT * 10) / 10 : 0, // [16] chrono à terre
-        u.shield > 0 ? Math.round(u.shield) : 0       // [17] bouclier restant
+        u.shield > 0 ? Math.round(u.shield) : 0,     // [17] bouclier restant
+        // [18] multiplicateur de VITESSE effectif (jambes × ralenti × turbo)
+        // → le client prédit le déplacement EXACTEMENT comme le serveur
+        //   (fin du rubber-banding quand turbo/ralenti/jambes actifs)
+        Math.round(this.effSpeedMult(u) * 100)
       ]);
     }
     const b = this.bullets.map(x => [x.id, Math.round(x.x), Math.round(x.y),
@@ -1108,7 +1182,6 @@ export class Match {
       snap.gr = this.M.grenOnly
         ? [GREN_IDX[viewer.grenSel] || 1, -1, -1, -1, -1]
         : [GREN_IDX[viewer.grenSel] || 1, viewer.gren.smoke, viewer.gren.flash, viewer.gren.glue, viewer.gren.fire];
-      if (viewer.gun) snap.gw = [GUN_IDX[viewer.gun.kind], Math.ceil(viewer.gun.t)];
     }
     snap.ev = evs !== null ? evs : this.takeEvents();
     return snap;

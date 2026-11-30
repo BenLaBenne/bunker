@@ -110,7 +110,7 @@ export class GameScene {
     this._grenPulse = null;
     this._specBannerDone = false;
     this.blindT = 0;
-    this._gunIdx = 0;
+    this.selfSpd = null;              // multiplicateur serveur (snapshot [18])
     this.myGren = { smoke: 0, flash: 0, glue: 0, fire: 0 };
     this.myGrenSel = 'smoke';
     this.myGrenInfinite = false;
@@ -210,6 +210,9 @@ export class GameScene {
       const lb = me[14] !== undefined ? me[14] : 10;
       this.selfArms = Math.floor(lb / 4); this.selfLegs = lb % 4;
       this.downed = !!(me[6] & FL_DOWNED);
+      // [18] multiplicateur de vitesse EFFECTIF du serveur (jambes × ralenti ×
+      // turbo) — la prédiction locale devient EXACTE, plus de rubber-banding.
+      this.selfSpd = me[18] !== undefined ? Math.max(0, me[18]) / 100 : null;
     }
 
     // HUD — le serveur filtre les unités cachées : le compte VIVANTS vient du header
@@ -223,8 +226,8 @@ export class GameScene {
       this.myGrenInfinite = this.modeInfo.grenOnly;
       this.hud.setGrenades(s.gr, this.modeInfo.grenOnly);
     }
-    if (s.gw) { this.hud.setWeapon(s.gw[0], s.gw[1]); this._gunIdx = s.gw[0]; }
-    else { this.hud.setWeapon(0, 0); this._gunIdx = 0; }
+    // ARMES SPÉCIALES RETIRÉES : plus de « gw » serveur — le chip arme reste caché.
+    this.hud.setWeapon(0, 0); this._gunIdx = 0;
     // À TERRE (seconde vie)
     if (s.dw !== undefined) this.hud.respawn(s.dw, true);
     else this.hud.respawn(null);
@@ -581,7 +584,11 @@ export class GameScene {
     const selfDashing = meRow && (meRow[6] & FL_DASH);
     const selfStunned = meRow && (meRow[6] & FL_STUN);
     if (!this.dead && !this.downed && !selfLeaping && !selfDashing && !selfStunned) {
-      const legMult = this.selfLegs === 0 ? 0 : this.selfLegs === 1 ? 0.72 : 1;
+      // Vitesse : le multiplicateur EFFECTIF du serveur (jambes × ralenti ×
+      // turbo, [18] du snapshot) s'il est connu — sinon estimation locale.
+      const srv = this.selfSpd;
+      const legMult = srv !== null && srv !== undefined ? srv
+        : (this.selfLegs === 0 ? 0 : this.selfLegs === 1 ? 0.72 : 1);
       const sp = (this.myF.speed || this.cfg.speed || 220) * legMult * dt;
       const [nx, ny] = moveCircle(this.self.x, this.self.y, c.move.x * sp, c.move.y * sp, 24);
       this.self.x = nx; this.self.y = ny;

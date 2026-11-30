@@ -111,27 +111,27 @@ console.log('=== 4. GRENADES (stock vs GRENADES ONLY) ===');
   check('grenOnly : munitions intactes', gu.ammo === gu.C.ammo);
 }
 
-console.log('=== 5. LOOT (grenades + armes) ===');
+console.log('=== 5. LOOT (GRENADES uniquement — armes spéciales retirées v2.3) ===');
 {
   const m = new Match(1, [human(1)], null, '2v2');
   check('loot spawn sur la carte', m.loot.length >= 2, `${m.loot.length} loot(s)`);
+  check('loot = GRENADES SEULEMENT (plus d\'armes spéciales)',
+    m.loot.every(l => l.kind.startsWith('g_')), m.loot.map(l => l.kind).join(','));
   const u = m.units[0];
   const l = m.loot[0];
   u.x = l.x; u.y = l.y;
   m.pickLoot();
   check('ramassage loot → event', m.events.some(e => e.e === 'loot'));
-  const gren = m.loot.some(() => false);
   if (l.kind.startsWith('g_')) {
     check('grenade lootée → stock +', Object.values(u.gren).some(v => v > 0));
-  } else {
-    check('arme lootée → buff temporaire', !!u.gun);
   }
+  check('aucun champ gun sur une unité', u.gun === undefined);
 }
 
 console.log('=== 6. VISION (buissons) + TIR AMI ===');
 {
   const m = new Match(1, [human(1), human(2, 'p'), human(3, 'p')], buildDefaultMap(), '2v2');
-  activateMap(m.mapDef, m.crates);
+  // PLUS besoin d'activateMap : chaque match possède son runtime (m.mrt).
   const [a, mate, enemy] = m.units;
   // placer enemy dans un buisson (buissons du bunker : chercher un point)
   const bush = m.mapDef.bushes[0];
@@ -180,6 +180,27 @@ console.log('=== 8. SNAPSHOT (score, grenades, seconde vie) ===');
   const g = new Match(2, [human(1)], null, '2v2g');
   const sg = g.snapshotFor(g.units[0]);
   check('grenOnly : stock ∞ (-1)', sg.gr.slice(1).every(v => v === -1), JSON.stringify(sg.gr));
+}
+
+console.log('=== 8.5 SPAWNS PAR ÉQUIPE (îlots compacts opposés) ===');
+{
+  const m = new Match(1, [human(1), human(2), human(3), human(4)], null, '2v2');
+  const t0 = m.units.filter(u => u.team === 0);
+  const t1 = m.units.filter(u => u.team === 1);
+  const spread = (list) => {
+    let max = 0;
+    for (const a of list) for (const b of list) max = Math.max(max, Math.hypot(a.x - b.x, a.y - b.y));
+    return Math.round(max);
+  };
+  check('coéquipiers proches (≤ 140 px)', spread(t0) <= 140 && spread(t1) <= 140,
+    `team0=${spread(t0)}px team1=${spread(t1)}px`);
+  const centers = [t0, t1].map(list => ({
+    x: list.reduce((s, u) => s + u.x, 0) / list.length,
+    y: list.reduce((s, u) => s + u.y, 0) / list.length
+  }));
+  const apart = Math.round(Math.hypot(centers[0].x - centers[1].x, centers[0].y - centers[1].y));
+  check('équipes opposées (> 1200 px)', apart > 1200, `${apart}px`);
+  check('aucun spawn dans un mur/caisse', m.units.every(u => !m.mrt.blockedAt(u.x, u.y, CFG.UNIT_R)));
 }
 
 console.log(fails === 0 ? '\n[v6core] TOUS LES TESTS PASSENT' : `\n[v6core] ${fails} ÉCHEC(S)`);

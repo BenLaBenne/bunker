@@ -13,7 +13,7 @@ import { makeTextures } from './game/textures.js';
 import { GameScene } from './game/GameScene.js';
 import { Controls } from './game/Controls.js';
 import { FX } from './game/fx.js';
-import { skinDescriptor } from './ui/preview.js';
+import { skinDescriptor, hatDescriptor } from './ui/preview.js';
 import { sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -187,6 +187,7 @@ async function boot() {
       refreshCaps();
       refreshNewsBadge();
       refreshSelfPreview();
+      connectSilently();          // WS ouvert dès la connexion → invitations OK
       menu.toast(`Bienvenue ${user.uname} !`);
     },
     onPlay: (mode) => startQueue(mode),
@@ -263,7 +264,8 @@ async function boot() {
       menu.setSelf({
         uname: user.uname,
         capColor: cap ? cap.color : 0x3adcd4,
-        skinDesc: skinDescriptor(sh.equipped && sh.equipped.skin, sh.drawings || [], sh.catalog)
+        skinDesc: skinDescriptor(sh.equipped && sh.equipped.skin, sh.drawings || [], sh.catalog),
+        hatDesc: hatDescriptor(sh.equipped && sh.equipped.hat, sh.catalog)
       });
     } catch { /* dock sans aperçu — jamais bloquant */ }
   }
@@ -306,7 +308,17 @@ async function boot() {
 
   // ---- Réseau ----
   net.onMsg('lobby', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
-  net.onMsg('queued', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
+  net.onMsg('queued', (m) => {
+    // ALLIÉ MIS EN FILE AUTOMATIQUEMENT (le leader a cliqué JOUER) : affiche
+    // l'écran de file chez lui aussi — sinon il reste sur le menu sans rien
+    // comprendre jusqu'au match.
+    if (!queued && !matchActive && m.mode) {
+      queued = true;
+      menu.selectedMode = m.mode;
+      menu.showQueue(m.cd || 0, m.n || 1);
+    }
+    if (queued) menu.updateQueue(m.cd, m.n);
+  });
   net.onMsg('cap_ok', (m) => { /* confirmation serveur de la capacité choisie */ });
   net.onMsg('cap_err', () => {
     menu.toast('Capacité verrouillée — gagne des trophées pour la débloquer !');
@@ -359,6 +371,19 @@ async function boot() {
     }
   }
 
+  /** Connexion WS EN ARRIÈRE-PLAN dès le menu (silencieuse) — INDISPENSABLE
+   *  pour recevoir les INVITATIONS EN PARTIE et le statut « en ligne » des
+   *  amis : avant, le WS n'ouvrait qu'au clic sur JOUER, donc une invitation
+   *  envoyée pendant qu'on est dans le menu n'arrivait JAMAIS. */
+  async function connectSilently() {
+    if (net.open) return;
+    try { await net.connect(null); }
+    catch {
+      await new Promise(r => setTimeout(r, 4000));
+      try { await net.connect(null); } catch { /* retenté au JOUER */ }
+    }
+  }
+
   async function startQueue(mode = '1v1') {
     menu.showQueue(0, 1);           // sélection de la capacité AVANT le départ
     await ensureConnected();
@@ -405,6 +430,7 @@ async function boot() {
     refreshCaps();
     refreshNewsBadge();
     refreshSelfPreview();
+    connectSilently();            // session restaurée → WS ouvert dès le menu
     if (u.settings && Object.keys(u.settings).length) {
       Object.assign(settings, u.settings);
       menu.applySettings(settings);

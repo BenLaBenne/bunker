@@ -80,7 +80,7 @@ export function startGameServer(httpServer) {
   }
   function sendPartyTo(wsList) {
     // members = objets riches : le dock du menu affiche chaque allié AVEC ses
-    // cosmétiques (descripteur autonome : preset OU dessin personnalisé).
+    // cosmétiques (descripteur autonome : preset OU dessin personnalisé) + CHAPEAU.
     const members = wsList.map(c => {
       const cos = c.player.cos || {};
       const dr = Array.isArray(cos.drawings) ? cos.drawings : [];
@@ -89,6 +89,7 @@ export function startGameServer(httpServer) {
         cap: c.player.cap || 'fusion',
         capColor: capacityById(c.player.cap).color,
         skin: describeCosmetic('skin', cos.skin || c.player.skin || 'default', dr),
+        hat: describeCosmetic('hat', cos.hat || c.player.hat || 'none', dr),
         tags: (Array.isArray(cos.tags) && cos.tags.length ? cos.tags : [cos.tag || c.player.tag || ''])
           .filter(Boolean).slice(0, 5).map(t => describeCosmetic('tag', t, dr))
       };
@@ -153,6 +154,7 @@ export function startGameServer(httpServer) {
               userId: user.id, uname: user.uname, trophies: tr,
               cap: validCap(user.fighter, tr),
               skin: String(user.skin || 'default'),
+              hat: String(user.hat || 'none'),
               tag: String(user.tag || ''),
               emotes: parseEmotes(user.emotes),
               partyLeader: null
@@ -341,7 +343,7 @@ export function startGameServer(httpServer) {
   /** Cosmétiques frais d'un humain (skin/tags/emotes + ses dessins en BDD). */
   async function cosmeticsFor(userId) {
     try {
-      const rows = await db.query('SELECT skin, tag, tags, emotes FROM users WHERE id = ?', [userId]);
+      const rows = await db.query('SELECT skin, hat, tag, tags, emotes FROM users WHERE id = ?', [userId]);
       const u = rows[0] || {};
       const dr = await db.query('SELECT id, data FROM drawings WHERE user_id = ?', [userId]);
       // Migration douce : si la liste de tags est vide mais qu'un tag seul existe.
@@ -349,12 +351,13 @@ export function startGameServer(httpServer) {
       if (!tags.length && u.tag) tags.push(String(u.tag));
       return {
         skin: String(u.skin || 'default'),
+        hat: String(u.hat || 'none'),
         tag: String(u.tag || ''),
         tags: tags.slice(0, 5),
         emotes: parseEmotes(u.emotes),
         drawings: dr
       };
-    } catch { return { skin: 'default', tag: '', tags: [], emotes: [], drawings: [] }; }
+    } catch { return { skin: 'default', hat: 'none', tag: '', tags: [], emotes: [], drawings: [] }; }
   }
 
   // ---------- Démarrage d'un match (PLUSIEURS en parallèle) ----------
@@ -366,12 +369,13 @@ export function startGameServer(httpServer) {
     const humans = [];
     for (const c of group) {
       if (c.readyState !== 1 || !c.player) continue;
-      const cos = c.player.userId ? await cosmeticsFor(c.player.userId) : { skin: 'default', tag: '', tags: [], emotes: [], drawings: [] };
+      const cos = c.player.userId ? await cosmeticsFor(c.player.userId)
+        : { skin: 'default', hat: 'none', tag: '', tags: [], emotes: [], drawings: [] };
       humans.push({
         userId: c.player.userId, uname: c.player.uname, human: c, isBot: false,
         cap: c.player.cap || capacityById('fusion').id,
         party: c.player.partyLeader || null,
-        skin: cos.skin, tag: cos.tag, tags: cos.tags, emotes: cos.emotes, drawings: cos.drawings
+        skin: cos.skin, hat: cos.hat, tag: cos.tag, tags: cos.tags, emotes: cos.emotes, drawings: cos.drawings
       });
     }
     if (!humans.length) return;
@@ -401,6 +405,7 @@ export function startGameServer(httpServer) {
         capColor: u.C.color,
         team: u.team,
         skin: h ? describeCosmetic('skin', h.skin, h.drawings) : { k: 'none' },
+        hat: h ? describeCosmetic('hat', h.hat, h.drawings) : { k: 'none' },
         tag: h ? describeCosmetic('tag', h.tag, h.drawings) : { k: 'none' },
         tags: h ? (h.tags || []).slice(0, 5).map(t => describeCosmetic('tag', t, h.drawings)) : [],
         emotes: h ? h.emotes.slice(0, 5) : []
@@ -426,7 +431,9 @@ export function startGameServer(httpServer) {
         walls: match.mapDef.walls,
         bushes: match.mapDef.bushes,
         crates: match.crates.map(c => ({ id: c.id, x: c.x, y: c.y })),
-        spawns: match.mapDef.spawns
+        // SPAWNS DE CE match (îlots compacts par équipe) — jamais la liste
+        // générique de la carte, partagée entre parties simultanées.
+        spawns: (match.spawnPos && match.spawnPos.length) ? match.spawnPos : match.mapDef.spawns
       },
       capacities: CAPACITIES,               // stats complètes : source unique serveur
       roster,
@@ -464,7 +471,8 @@ export function startGameServer(httpServer) {
     }, TICK_MS);
   }
 
-  // ---------- Fin de match : gains + BDD ----------
+  // ---------- Fin de match : gains + BDD (JAMAIS d'exception non gérée —
+  // une erreur BDD ne doit pas casser la libération du match) ----------
   async function endMatch(m) {
     const match = m;
     const mode = match.mode;
@@ -472,6 +480,7 @@ export function startGameServer(httpServer) {
     const perConn = new Map();
     const winner = match.units.find(u => u.id === match.results.winnerId);
     let mid = 0;
+    try {   // enveloppe TOUTE la fin de match
     try {
       const ins = await db.query(
         `INSERT INTO matches (mode, started_at, ended_at, winner_id, winners) VALUES (?,?,?,?,?) RETURNING id`,
@@ -523,6 +532,7 @@ export function startGameServer(httpServer) {
     matches.delete(m);
     for (const c of conns) { if (c.match === m) c.match = null; }
     for (const k of MODE_KEYS) maybeLobby(k);
+  } catch (err) { console.error('[game] endMatch error', err); }
   }
 
   // Keepalive : tue les connexions mortes (Render coupe les WS idle)
