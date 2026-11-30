@@ -2,10 +2,9 @@
 // (FILTRÉS PAR VISION côté serveur — buissons + fumigènes), prédiction locale
 // du déplacement, interpolation des autres joueurs, extrapolation des balles,
 // joysticks BrawlStars, visée intuitive, spectateur avec changement de joueur
-// observé, MODES (survie / DM / TDM / DUEL en manches / CACHE-CACHE),
-// MEMBRES (bras/jambes : vitesse et portée côté client), À TERRE (survis 5 s),
-// GRENADES (bouton dédié + barre de sélection), LOOT, fumigènes & feux,
-// emotes et tags au sol.
+// observé, MODES OXIDE v2 (1v1/2v2/3v3/4v4 + GRENADES ONLY), MEMBRES
+// (bras/jambes), À TERRE (seconde vie 5 s), GRENADES (bouton + barre de
+// sélection), LOOT, fumigènes & feux, emotes et tags au sol.
 import { moveCircle, losClear, setCollisionMap, setCrates, rayWall } from './physics.js';
 import { sfx } from '../audio.js';
 
@@ -16,7 +15,7 @@ const AIM_SNAP = 0.26;   // cône d'assistance unifié (affiché = tiré)
 // Bits de flags du snapshot (miroir de Match.FL)
 const FL_BUSH = 1, FL_READY = 4, FL_POISON = 16, FL_LEAP = 32, FL_DASH = 64,
       FL_BURN = 128, FL_SLOW = 256, FL_STUN = 512,
-      FL_DOWNED = 1024, FL_BLIND = 2048, FL_DISG = 4096;
+      FL_DOWNED = 1024, FL_BLIND = 2048;
 
 const GREN_NAMES = { smoke: 'FUMIGÈNES', flash: 'FLASH', glue: 'GLUE', fire: 'FEU' };
 const GUN_NAMES = ['', 'MITRAILLETTE', 'CANON LOURD', 'FUSIL LONG'];
@@ -47,6 +46,7 @@ export class GameScene {
     this.blindT = 0;
     this.myGren = { smoke: 0, flash: 0, glue: 0, fire: 0 };
     this.myGrenSel = 'smoke';
+    this.myGrenInfinite = false;
 
     net.onMsg('st', (m) => this.onSnapshot(m));
     net.onMsg('end', (m) => this.onEnd(m));
@@ -65,16 +65,14 @@ export class GameScene {
     this.cfg = msg.cfg;
     this.roster = msg.roster;
     this.youId = msg.you.id;
-    this.role = msg.you.role || '';             // cache-cache : seeker / hider / prop
-    this.modeInfo = msg.mode || { key: 'solo', label: 'SURVIE SOLO', teamSize: 1,
-      respawn: false, killTarget: 0, timeS: 210 };
+    this.modeInfo = msg.mode || { key: '1v1', label: '1v1', teamSize: 1,
+      respawn: false, killTarget: 0, timeS: 210, grenOnly: false };
     this.nameOf = new Map(msg.roster.map(r => [r.id, r.uname]));
-    this.colorOf = new Map(msg.roster.map(r => [r.id, msg.colors[r.color % msg.colors.length]]));
+    this.colorOf = new Map(msg.roster.map(r => [r.id, r.capColor || msg.colors[r.color % msg.colors.length]]));
     this.teamOf = new Map(msg.roster.map(r => [r.id, r.team || 0]));
     this.myTeam = msg.you.team || 0;
-    this.fightersById = new Map((msg.fighters || []).map(f => [f.id, f]));
-    this.fighterOfId = new Map(msg.roster.map(r => [r.id, r.fighter || 'ranger']));
-    this.myF = this.fightersById.get(msg.you.fighter) || this.fightersById.get('ranger') ||
+    this.fightersById = new Map((msg.capacities || []).map(f => [f.id, f]));
+    this.myF = this.fightersById.get(msg.you.cap) || this.fightersById.get('fusion') ||
       { attack: { kind: 'single', spread: 0.05, range: 620, speed: 860, radius: 0 },
         super: { kind: 'barrage', spread: 0.18, range: 640, radius: 0 }, speed: 220 };
 
@@ -114,11 +112,11 @@ export class GameScene {
     this._gunIdx = 0;
     this.myGren = { smoke: 0, flash: 0, glue: 0, fire: 0 };
     this.myGrenSel = 'smoke';
+    this.myGrenInfinite = false;
 
     this.hud.hideEnd();
     this.hud.spectate(null);
     this.hud.setMode(this.modeInfo);
-    this.hud.setRole(this.role);
     this.hud.show();
     this.hud.setControlsMode(this.controls.mode);
     const touch = this.controls.isTouch;
@@ -128,16 +126,12 @@ export class GameScene {
         ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · F = GRENADE · C = changer · 1-4 = EMOTE · T = TAG'
         : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · F = grenade · T = TAG');
     } else this.hud.setHint('');
-    this.hud.setFighter(this.myF);
+    this.hud.setCap(this.myF);
     this.hud.banner(this.modeInfo.label, this.bannerSub(), 2600);
-    if (this.role === 'seeker') {
+    if (this.modeInfo.grenOnly) {
       setTimeout(() => this.active && this.hud.banner(
-        `TROUVE LE JOUEUR CACHÉ (${this.modeInfo.shots || 8} tirs)`,
-        'Les autres bots te ressemblent… H = transformation', 3400), 2700);
-    } else if (this.role === 'hider') {
-      setTimeout(() => this.active && this.hud.banner(
-        'CACHE-TOI PARMI LES BOTS !',
-        'Ne te fais pas repérer jusqu\u2019à la fin du chrono', 3400), 2700);
+        'GRENADES ONLY !',
+        'Le bouton TIR lance des grenades infinies · F = lancer visé · C = changer', 3400), 2700);
     }
 
     clearInterval(this.inputTimer);
@@ -147,10 +141,8 @@ export class GameScene {
 
   /** Sous-titre du bandeau d'entrée selon le mode. */
   bannerSub() {
-    if (this.modeInfo.key === 'duel') return 'Premier à 2 manches — loot : grenades & armes';
-    if (this.modeInfo.key === 'prophunt') return this.role === 'seeker'
-      ? 'Un joueur se cache parmi les bots' : 'Survins jusqu\u2019à la fin !';
-    return this.myF.name + ' — ' + (this.myF.role || '');
+    if (this.modeInfo.grenOnly) return 'Grenades infinies — dernière équipe debout !';
+    return 'Seconde vie : à terre 5 s pour être relevé · ' + (this.myF.name || 'FUSION');
   }
 
   stop() {
@@ -222,29 +214,23 @@ export class GameScene {
     // HUD — le serveur filtre les unités cachées : le compte VIVANTS vient du header
     this.hud.setAlive(s.al !== undefined ? s.al : s.p.length);
     if (s.ta !== undefined) this.hud.setTeamsAlive(s.ta);
-    if (s.sc) this.hud.setScore(s.sc, this.modeInfo.key);
-    if (this.modeInfo.key === 'duel' && s.rn) this.hud.setRound(s.rn);
-    if (this.modeInfo.key === 'duel' && s.gr) {
+    if (s.sc) this.hud.setScore(s.sc);
+    if (s.gr) {
       const SEL = ['', 'smoke', 'flash', 'glue', 'fire'];
       this.myGrenSel = SEL[s.gr[0]] || 'smoke';
       this.myGren = { smoke: s.gr[1] || 0, flash: s.gr[2] || 0, glue: s.gr[3] || 0, fire: s.gr[4] || 0 };
-      this.hud.setGrenades(s.gr);
+      this.myGrenInfinite = this.modeInfo.grenOnly;
+      this.hud.setGrenades(s.gr, this.modeInfo.grenOnly);
     }
-    if (this.modeInfo.key === 'duel') {
-      if (s.gw) { this.hud.setWeapon(s.gw[0], s.gw[1]); this._gunIdx = s.gw[0]; }
-      else { this.hud.setWeapon(0, 0); this._gunIdx = 0; }
-    }
-    if (this.modeInfo.key === 'prophunt' && this.role === 'seeker') {
-      this.hud.setShots(s.sh !== undefined ? s.sh : (this.modeInfo.shots || 8), s.dc || 0);
-    }
-    // Réapparition (DM / TDM) / À TERRE (showdown)
-    if (s.rs !== undefined) this.hud.respawn(s.rs, false);
-    else if (s.dw !== undefined) this.hud.respawn(s.dw, true);
+    if (s.gw) { this.hud.setWeapon(s.gw[0], s.gw[1]); this._gunIdx = s.gw[0]; }
+    else { this.hud.setWeapon(0, 0); this._gunIdx = 0; }
+    // À TERRE (seconde vie)
+    if (s.dw !== undefined) this.hud.respawn(s.dw, true);
     else this.hud.respawn(null);
     // Aveuglement (grenade flash)
     if (s.bl !== undefined) this.blindT = s.bl;
-    // Zone : uniquement les modes avec radium
-    if ((this.cfg.zoneStartS || 0) > 0 && this.modeInfo.killTarget === 0) {
+    // Zone : countdown puis fermeture
+    if ((this.cfg.zoneStartS || 0) > 0) {
       if (this.matchT < this.cfg.zoneStartS) {
         const left = Math.ceil(this.cfg.zoneStartS - this.matchT);
         this.hud.setZone(String(left) + 's', left <= 10);
@@ -304,12 +290,7 @@ export class GameScene {
             this.controls.spectating = true;      // clic canvas = changer de joueur observé
             this.fx.onDeath(e.x, e.y, this.colorOf.get(this.youId) || 0xffffff);
             sfx.play('hurt');
-            if (this.modeInfo.respawn) {
-              this.hud.banner('ÉLIMINÉ', 'Réapparition…', 1600);
-            } else if (this.modeInfo.key === 'duel') {
-              this.hud.banner('MANCHE PERDUE', 'La suivante décide de tout', 2400);
-              this.spectateId = null;
-            } else {
+            {
               const rank = this.teamRankOf(this.youId);
               this.hud.banner('ÉLIMINÉ', `Rang #${rank} — ◀ ▶ pour changer de joueur`, 2600);
               // spectateur : suit le tueur sinon le premier vivant
@@ -325,7 +306,7 @@ export class GameScene {
         }
         case 'down': {
           if (e.id === this.youId) {
-            this.hud.banner('À TERRE !', 'Survis 5 s sans être touché…', 2400);
+            this.hud.banner('À TERRE !', 'SECONDE VIE — survis 5 s sans être touché…', 2400);
             this.vibrate([60, 60, 60, 60, 120]);
             sfx.play('hurt');
           } else {
@@ -381,44 +362,6 @@ export class GameScene {
             sfx.play('cube');
           }
           this.fx.ring(e.x, e.y, 60, 0xffd23e, 0.3);
-          break;
-        }
-        case 'round': {
-          const won = e.w === this.youId;
-          const tie = !e.w;
-          if (this.modeInfo.key === 'duel') {
-            this.hud.banner(
-              tie ? 'ÉGALITÉ !' : (won ? 'MANCHE GAGNÉE !' : 'MANCHE PERDUE'),
-              `Score : ${e.s ? e.s[0] : 0} – ${e.s ? e.s[1] : 0} · Manche ${Math.min(3, (e.n || 1) + 1)}/3`, 2400);
-            sfx.play(won ? 'win' : 'lose');
-          }
-          break;
-        }
-        case 'roundgo': {
-          if (this.modeInfo.key === 'duel') {
-            this.dead = false;
-            this.downed = false;
-            this.hud.banner('MANCHE ' + e.n, 'Que le duel continue !', 1800);
-          }
-          break;
-        }
-        case 'phwin': {
-          const seekerWon = e.side === 'seeker';
-          if (this.role === 'seeker') {
-            this.hud.banner(seekerWon ? 'TROUVÉ !' : 'RATÉ…',
-              seekerWon ? 'Tu as démasqué le joueur caché' : 'Le joueur caché s\u2019est échappé', 3000);
-          } else if (this.role === 'hider') {
-            this.hud.banner(seekerWon ? 'REPÉRÉ !' : 'INVISIBLE !',
-              seekerWon ? 'Le chercheur t\u2019a trouvé…' : 'Tu t\u2019es parfaitement caché', 3000);
-          }
-          sfx.play(seekerWon === (this.role === 'seeker') ? 'win' : 'lose');
-          break;
-        }
-        case 'disg': {
-          if (this.role !== 'seeker') {
-            const m = this.meta.get(e.id);
-            if (m) this.fx.ring(m.x, m.y, 70, e.on ? 0x8f9bff : 0xffffff, 0.4);
-          }
           break;
         }
         case 'crate': this.fx.onCrate(e.x, e.y); break;
@@ -486,7 +429,8 @@ export class GameScene {
   spectateList() {
     const s = this.snaps[this.snaps.length - 1];
     if (!s) return [];
-    return s.p.filter(r => r[0] !== this.youId && this.teamOf.get(r[0]) !== this.myTeam).map(r => r[0]);
+    // Tous les vivants (alliés inclus — on peut regarder ses équipiers survivants)
+    return s.p.filter(r => r[0] !== this.youId).map(r => r[0]);
   }
 
   /** dir = -1 (◀ précédent) ou +1 (▶ suivant) — boucle parmi les vivants. */
@@ -526,7 +470,7 @@ export class GameScene {
     if (this.spectateId) this.net.send({ t: 'spec', id: this.spectateId });
   }
 
-  // ---------- Emotes & tags & grenades & transformation ----------
+  // ---------- Emotes & tags & grenades ----------
   sendEmote(i) {
     if (!this.active || this.dead || this.downed) return;
     this.net.send({ t: 'emote', i });
@@ -540,11 +484,6 @@ export class GameScene {
     this.myGrenSel = k;
     this.net.grenadeSel(k);
   }
-  sendDisguise() {
-    if (!this.active || this.dead || this.downed) return;
-    if (this.role !== 'seeker') return;
-    this.net.disguise();
-  }
 
   onEnd(m) {
     if (!this.active || this.endShown) return;
@@ -556,9 +495,7 @@ export class GameScene {
     sfx.play(win ? 'win' : 'lose');
     this.hud.spectate(null);
     this.endUnlocked = (m.you && m.you.unlocked) || null;
-    const extra = this.modeInfo.key === 'duel' && m.results && m.results.rounds
-      ? `Manches ${m.results.rounds[0]}–${m.results.rounds[1]}` : '';
-    setTimeout(() => this.hud.showEnd(m.results, m.you.id, m.you.gains, m.you.trophies, extra), win ? 600 : 400);
+    setTimeout(() => this.hud.showEnd(m.results, m.you.id, m.you.gains, m.you.trophies), win ? 600 : 400);
   }
 
   // ---------- Boucle ----------
@@ -581,11 +518,6 @@ export class GameScene {
     // ---- Aveuglement : décroissance locale + voile blanc ----
     this.blindT = Math.max(0, this.blindT - dt);
     this.hud.setFlash(Math.min(1, this.blindT / 0.8));
-
-    // ---- Chrono du joueur caché (cache-cache) ----
-    if (this.modeInfo.key === 'prophunt' && this.role === 'hider') {
-      this.hud.setSurvive(Math.max(0, this.modeInfo.timeS - this.matchT));
-    }
 
     // ---- Pulses de tir / super / grenade (BrawlStars : tap ou relâchement) ----
     this.consumePulses(c);
@@ -689,10 +621,18 @@ export class GameScene {
     this.hud.aimKnob('super', c.btnJoyState('super'));
     this.hud.aimKnob('gren', c.btnJoyState('gren'));
 
-    if (this.dead && !this.endShown && !this._specBannerDone && !this.modeInfo.respawn &&
-        this.modeInfo.key !== 'duel') {
+    if (this.dead && !this.endShown && !this._specBannerDone) {
       this._specBannerDone = true;
       this.hud.spectate(this.nameOf.get(this.spectateId));
+    }
+    // Spectateur sans cible (mort par zone, cible disparue) : prend le premier vivant
+    if (this.dead && !this.spectateId) {
+      const l = this.spectateList();
+      if (l.length) {
+        this.spectateId = l[0];
+        this.hud.spectate(this.nameOf.get(this.spectateId) || '?');
+        this.sendSpec();
+      }
     }
   }
 
@@ -703,9 +643,8 @@ export class GameScene {
       const A = this.myF.attack, S = this.myF.super;
       if (p.kind === 'gren') {
         // Lancer de grenade : tap = auto-visé, glisser = viser la distance
-        if (this.modeInfo.key !== 'duel') continue;
         const total = this.myGren.smoke + this.myGren.flash + this.myGren.glue + this.myGren.fire;
-        if (total <= 0) continue;
+        if (!this.myGrenInfinite && total <= 0) continue;
         const GR = this.cfg.grenRange || 520;
         let ang = p.ang, ad = p.dist;
         if (ang === null) {
@@ -720,6 +659,21 @@ export class GameScene {
         continue;
       }
       if (p.kind === 'attack') {
+        // GRENADES ONLY : le bouton TIR lance des grenades
+        if (this.modeInfo.grenOnly) {
+          const GR = this.cfg.grenRange || 520;
+          let ang = p.ang, ad = p.dist;
+          if (ang === null) {
+            const t = this.autoTarget();
+            if (t) {
+              ang = t.aim;
+              ad = clamp01(Math.hypot(t.x - this.self.px, t.y - this.self.py) / GR);
+            } else ang = this.self.ang;
+          }
+          this._grenPulse = { ang, ad: clamp01(ad ?? 0.55) };
+          this.aimShowT = 0.3;
+          continue;
+        }
         let ang = p.ang, ad = p.dist;
         if (ang === null) {
           const t = this.autoTarget();
@@ -761,9 +715,13 @@ export class GameScene {
     return (this.myF.attack.range || 600) * armRng;
   }
 
-  /** Forme de l'indicateur selon le fighter + l'état (attaque ou super). */
+  /** Forme de l'indicateur selon la capacité + l'état (attaque ou super). */
   aimOpts(superMode, dist) {
     const F = this.myF;
+    // GRENADES ONLY (hors super) : l'attaque est un lancer de grenade
+    if (!superMode && this.modeInfo.grenOnly) {
+      return { shape: 'circle', spread: 0, range: this.cfg.grenRange || 520, dist, radius: 40, gren: true };
+    }
     const W = superMode ? F.super : F.attack;
     const kind = W.kind || 'single';
     const armRng = 1 - 0.15 * (2 - this.selfArms);
@@ -844,7 +802,6 @@ export class GameScene {
         poisoned: !!(row[6] & FL_POISON), burned: !!(row[6] & FL_BURN),
         slowed: !!(row[6] & FL_SLOW), stun: !!(row[6] & FL_STUN),
         downed: !!(row[6] & FL_DOWNED), blind: !!(row[6] & FL_BLIND),
-        disg: !!(row[6] & FL_DISG),
         leapH, kills: row[12] || 0
       });
     }

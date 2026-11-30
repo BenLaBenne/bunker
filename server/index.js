@@ -8,7 +8,7 @@ import { seed } from './db/seed.js';
 import { attachUser } from './auth.js';
 import { apiRoutes } from './routes.js';
 import { adminRoutes } from './admin.js';
-import { loadFighters } from './game/fighters.js';
+import { loadCapacities } from './game/capacities.js';
 import { startGameServer } from './game/GameServer.js';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -17,10 +17,10 @@ async function main() {
   await createDb();
   await runMigrations(db);
   // Seed & roster : jamais fatals — le jeu démarre toujours avec les defaults
-  // (DEFAULT_FIGHTERS / carte Bunker) même si la BDD est dans un état inattendu.
+  // (DEFAULT_CAPACITIES / carte Bunker) même si la BDD est dans un état inattendu.
   try { await seed(db); }
   catch (err) { console.warn('[oxide] seed en échec (défauts utilisés) :', err.message); }
-  try { await loadFighters(db); }
+  try { await loadCapacities(db); }
   catch (err) { console.warn('[oxide] roster BDD illisible (defaults utilisés) :', err.message); }
 
   const app = express();

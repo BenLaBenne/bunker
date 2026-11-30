@@ -1,12 +1,14 @@
-// server/game/const.js — Constantes globales de gameplay (showdown façon BrawlStars).
+// server/game/const.js — Constantes globales de gameplay OXIDE v2.
 // Monde en pixels, serveur autoritaire à 30 Hz, snapshots 15 Hz.
-// Les stats d'attaque / super / PV / vitesse sont par FIGHTER (voir fighters.js).
+// MODES v2 : uniquement 1v1, 2v2, 3v3, 4v4 (+ variantes GRENADES ONLY) —
+// deux équipes, SECONDE VIE (à terre 5 s) active dans TOUS les modes X vs X.
+// Une CAPACITÉ (voir capacities.js) peut TOUT modifier d'un combattant.
 
 export const CFG = {
   // ---- Réseau / simulation ----
   TICK_HZ: 30,             // simulation serveur
   SNAP_HZ: 15,             // snapshots envoyés aux clients
-  MAX_PLAYERS: 10,         // unités par match (humains + bots)
+  MAX_PLAYERS: 10,         // plafond dur (humains + bots)
   LOBBY_S: 5,              // compte à rebours d'avant-match
 
   // ---- Monde ----
@@ -31,7 +33,7 @@ export const CFG = {
   POISON_TICK: 0.5,        // intervalle d'agrégation des ticks de DPS (s)
   STUN_MOVE_BLOCK: 1,      // un étourdi ne bouge plus ni ne tire
 
-  // ---- Zone de radium (force l'action — modes survie uniquement) ----
+  // ---- Zone d'oxyde (force l'action — tous les modes X vs X) ----
   ZONE_START_S: 40,        // délai avant fermeture
   ZONE_SHRINK: 16,         // px/s du rayon
   ZONE_MIN_R: 220,
@@ -49,10 +51,6 @@ export const CFG = {
   BUSH_REVEAL_R: 150,      // distance de révélation d'un joueur caché
   BUSH_FIRE_REVEAL: 0.9,   // s de révélation après un tir dans un buisson
 
-  // ---- Réapparition (DM / TDM) ----
-  RESPAWN_S: 3.0,          // délai avant retour en jeu
-  RESPAWN_SAFE_R: 380,     // distance min aux ennemis au respawn
-
   // ---- MEMBRES (bras / jambes) — un membre perdu par quart de vie encaissé ----
   LIMB_STAGES: 3,          // seuils à 75 % / 50 % / 25 % des PV max
   ARM_CD_MULT: 0.4,        // par bras perdu : cadence ×(1+ARM_CD_MULT)
@@ -61,12 +59,12 @@ export const CFG = {
   MELEE_NO_ARM_R: 150,     // sans bras : attaque forcée au corps à corps (rayon)
   MELEE_NO_ARM_DMG: 0.75,  // sans bras : dégâts du coup de crise ×0.75
 
-  // ---- À TERRE / REVIVE (showdown solo · duo · trio) ----
+  // ---- À TERRE / SECONDE VIE (TOUS les modes X vs X) ----
   DOWN_TIME_S: 5.0,        // 5 s à terre sans être touché → relevé
   REVIVE_HP_PCT: 0.40,     // PV restaurés au relevage
   REVIVE_SAFE_S: 2.0,      // invulnérabilité brève après le relevage
 
-  // ---- GRENADES (loot du DUEL) : fumigène, flash, glue, feu ----
+  // ---- GRENADES (loot + mode GRENADES ONLY) : fumigène, flash, glue, feu ----
   GRENADE: {
     range: 520,            // portée de lancer (visée normalisée 0..1)
     speed: 560,            // vitesse de vol (au-dessus des murs)
@@ -80,12 +78,7 @@ export const CFG = {
     fire:  { r: 175, t: 4.5, dps: 240 }     // flaque de feu : dégâts continus
   },
   GUN_BUFF_T: 20,          // durée d'une arme ramassée (s)
-  LOOT_MAX: 14,            // loot simultané sur la carte du duel
-
-  // ---- CACHE-CACHE (prophunt) ----
-  PROP_SHOTS: 8,           // tirs du chercheur ("X chances")
-  DISG_T: 7,               // durée de la transformation en bot
-  DISG_CD: 14,             // recharge de la transformation
+  LOOT_MAX: 14,            // loot simultané sur la carte
 
   // ---- Emotes & tags ----
   EMOTE_CD: 0.8,           // anti-spam emotes (s)
@@ -96,40 +89,45 @@ export const CFG = {
   BOT_DIFFICULTY: { aimError: 0.11, reaction: 0.30, dodge: 0.35, aggro: 620 }
 };
 
-/** Modes de jeu. teamSize = taille d'une équipe, count = nombre d'unités,
- *  respawn = réapparition après mort, killTarget = fin de match au score,
- *  zone = zone de radium active.
- *  duel : 1v1 en 3 manches, grande carte, loot (armes + grenades).
- *  prophunt : cache-cache — le chercheur a X tirs pour trouver le joueur
- *  caché parmi les bots (props) ; transformation en bot possible. */
+/** Modes de jeu OXIDE v2 — DEUX équipes s'affrontent, dernière équipe debout
+ *  gagne (à terre / seconde vie actif partout). Variante « grenOnly » : les
+ *  attaques classiques sont remplacées par des grenades INÉPUISABLES.
+ *  1v1 : grande carte « Colisée » dédiée. */
 export const MODES = {
-  solo:     { key: 'solo',     label: 'SURVIE SOLO', teamSize: 1, count: 10, respawn: false, zone: true,  killTarget: 0,  timeS: 210 },
-  duo:      { key: 'duo',      label: 'SURVIE DUO',  teamSize: 2, count: 10, respawn: false, zone: true,  killTarget: 0,  timeS: 210 },
-  trio:     { key: 'trio',     label: 'SURVIE TRIO', teamSize: 3, count: 9,  respawn: false, zone: true,  killTarget: 0,  timeS: 210 },
-  dm:       { key: 'dm',       label: 'DM',          teamSize: 1, count: 10, respawn: true,  zone: false, killTarget: 12, timeS: 180 },
-  tdm:      { key: 'tdm',      label: 'TDM',         teamSize: 5, count: 10, respawn: true,  zone: false, killTarget: 20, timeS: 180 },
-  duel:     { key: 'duel',     label: 'DUEL 1v1',    teamSize: 1, count: 2,  respawn: false, zone: false, killTarget: 0,  timeS: 90, rounds: 3 },
-  prophunt: { key: 'prophunt', label: 'CACHE-CACHE', teamSize: 1, count: 8,  respawn: false, zone: false, killTarget: 0,  timeS: 150, shots: CFG.PROP_SHOTS }
+  '1v1':    { key: '1v1',    label: '1v1',    teamSize: 1, count: 2, respawn: false, zone: true, timeS: 210, grenOnly: false },
+  '2v2':    { key: '2v2',    label: '2v2',    teamSize: 2, count: 4, respawn: false, zone: true, timeS: 210, grenOnly: false },
+  '3v3':    { key: '3v3',    label: '3v3',    teamSize: 3, count: 6, respawn: false, zone: true, timeS: 210, grenOnly: false },
+  '4v4':    { key: '4v4',    label: '4v4',    teamSize: 4, count: 8, respawn: false, zone: true, timeS: 210, grenOnly: false },
+  '1v1g':   { key: '1v1g',   label: '1v1 GRENADES',  teamSize: 1, count: 2, respawn: false, zone: true, timeS: 210, grenOnly: true },
+  '2v2g':   { key: '2v2g',   label: '2v2 GRENADES',  teamSize: 2, count: 4, respawn: false, zone: true, timeS: 210, grenOnly: true },
+  '3v3g':   { key: '3v3g',   label: '3v3 GRENADES',  teamSize: 3, count: 6, respawn: false, zone: true, timeS: 210, grenOnly: true },
+  '4v4g':   { key: '4v4g',   label: '4v4 GRENADES',  teamSize: 4, count: 8, respawn: false, zone: true, timeS: 210, grenOnly: true }
 };
 
-/** Modes « showdown » : à terre / revive actif. */
-export const DOWNED_MODES = ['solo', 'duo', 'trio'];
+/** Mode par défaut quand aucune file/mode valide n'est précisé. */
+export const DEFAULT_MODE = '1v1';
 
-/** Couleurs d'équipe (TDM : bleu / rouge — duo/trio : repère camarades). */
-export const TEAM_COLORS = [0x3d8bff, 0xff4b3d, 0x5ede6b, 0xffd23e, 0xc46bff];
+/** Modes « seconde vie » : à terre 5 s → relevé, sinon élimination (TOUS ici). */
+export const DOWNED_MODES = Object.keys(MODES);
+
+/** Couleurs d'équipe (équipe 0 = bleu oxydé, équipe 1 = rouille). */
+export const TEAM_COLORS = [0x3d8bff, 0xff4b3d];
 
 export const BOT_NAMES = [
   'Rex-7', 'Sable', 'Kilo', 'Nova', 'Ratchet', 'Zed', 'Mira', 'Orion', 'Bolt', 'Vex',
   'Cendre', 'Delta', 'Falco', 'Juno', 'Titan', 'Ozone'
 ];
 
-/** Couleurs des personnages (palette vive lisible sur fond sombre). */
+/** Couleurs de corps (teinte lisible sur fond sombre, complète le bleu/rouille d'équipe). */
 export const UNIT_COLORS = [
   0x4aa3ff, 0xff5252, 0xffd23e, 0x5ede6b, 0xc46bff,
   0xff9d2e, 0x3adcd4, 0xff6ea0, 0xa8e34b, 0x8f9bff
 ];
 
-/** Loot du DUEL : grenades (fumigène, flash, glue, feu) + armes améliorées. */
+/** Loot au sol : grenades (fumigène, flash, glue, feu) + armes améliorées. */
 export const LOOT_KINDS = ['g_smoke', 'g_flash', 'g_glue', 'g_fire', 'w_rapid', 'w_heavy', 'w_reach'];
 export const LOOT_WEIGHTS = [3, 2, 2, 2, 3, 2, 2];
 export const GUN_NAMES = { rapid: 'MITRAILLETTE', heavy: 'CANON LOURD', reach: 'FUSIL LONG' };
+
+/** Trophées par rang final — matches à 2 équipes : victoire +8, défaite −3. */
+export const RANK_TROPHIES = [8, -3];

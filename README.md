@@ -1,79 +1,90 @@
-# OXIDE — Survival showdown 2D (PWA)
+# OXIDE — Showdown 2D « rouille & acier » (PWA)
 
-Showdown survival multijoueur façon **BrawlStars** : 10 combattants, une zone de
-radium qui se referme, des cubes de puissance — **le dernier debout gagne**.
-Pas assez de joueurs ? La partie se complète automatiquement avec des bots.
-Jouable **PC et mobile** (choix des contrôles dans PARAMS).
+OXIDE est un showdown multijoueur façon **BrawlStars** avec une direction
+artistique unique — **acier sombre, rouille vive, patine vert-de-gris** :
+dès qu'on la voit, on sait que c'est OXIDE. Deux équipes s'affrontent, une
+zone d'oxyde se referme, des cubes de puissance tombent des caisses — **la
+dernière équipe debout gagne**. Pas assez de joueurs ? Les bots complètent
+les équipes. Jouable **PC et mobile** (choix des contrôles dans PARAMS).
 
-## Les 7 modes
+## Les 8 modes (OXIDE v2)
 
 | Mode | Principe |
 |---|---|
-| **SURVIE SOLO / DUO / TRIO** | Zone de radium, un seul survivant par équipe |
-| **DM** | Chaque joueur pour soi, réapparition, victoire au score de kills |
-| **TDM** | 5 contre 5, réapparition, victoire au score d'équipe |
-| **DUEL 1v1** | 2 joueurs, **3 manches** (premier à 2), grande carte « Colisée » (3200 px), **LOOT** au sol : armes améliorées (mitraillette / canon lourd / fusil long) et **grenades** |
-| **CACHE-CACHE** | Un **chercheur** traque le joueur caché parmi les bots « props » (tous identiques). **8 tirs** seulement, transformation en bot possible (H / bouton). Le caché gagne s'il survit au chrono |
+| **1v1** | Duel dans la grande carte « Colisée » (3200 px) |
+| **2v2 / 3v3 / 4v4** | Équipes de 2 / 3 / 4 — amis regroupés (party), bots complètent |
+| **1v1g / 2v2g / 3v3g / 4v4g** | Les MÊMES modes en **GRENADES ONLY** : le bouton TIR lance des grenades **infinies** (fumigène / flash / glue / feu au choix) |
+
+Dans **tous** les modes : **SECONDE VIE** — la première « mort » met À TERRE
+(accroupi 5 s) : touché pendant le compte à rebours = élimination définitive,
+sinon relevé avec 40 % des PV et une brève protection.
 
 ## Mécaniques
 
 | Élément | Valeur |
 |---|---|
-| Fighters | **6 fighters uniques** (RANGER, BRUTE, SNIPER, GRENADIER, TANK, VIPER) — PV, vitesse, attaque et super différents, modifiables par l'admin |
-| Route des Trophées | Rang 1 → +8 🏆 … rang 10 → −4 (plancher 0) ; paliers 0 / 30 / 80 / 150 / 250 / 400 |
-| **MEMBRES (bras / jambes)** | Chaque **quart de vie perdu coûte un membre** : bras → attaque plus lente et plus courte, jambe → déplacement ralenti ; **2 jambes perdues = immobile**, **2 bras perdus = corps à corps uniquement**. Membres restaurés au respawn / relevage |
-| **À TERRE (showdown)** | Éliminé = accroupi 5 s : **touché → mort définitive, intouché → relevé** (40 % PV + protection) |
-| **Grenades (duel)** | **Fumigène** (bloque la vision), **flash** (aveugle), **glue** (ralenti fort), **feu** (flaque brûlante) |
+| **CAPACITÉS** | Les fighters sont remplacés par les **capacités** : TOUS les joueurs ont le même combattant, et la capacité choisie — qui peut **TOUT modifier** (PV, vitesse, munitions, attaque, super, effets…) — se voit par un **cercle au-dessus de la tête** à sa couleur |
+| Route des Trophées | Une **droite à traits** : chaque trait marque un déblocage — FUSION 0 · CORROSION 30 · PERFORANTE 80 · DYNAMITE 150 · COLOSSE 250 · VENIN 400 🏆. Victoire +8, défaite −3 (plancher 0) |
+| **MEMBRES (bras / jambes)** | Chaque **quart de vie perdu coûte un membre** : bras → attaque plus lente et plus courte, jambe → déplacement ralenti ; **2 jambes perdues = immobile**, **2 bras perdus = corps à corps uniquement**. Membres restaurés au relevage |
+| **Grenades (loot)** | **Fumigène** (bloque la vision), **flash** (aveugle), **glue** (ralenti fort), **feu** (flaque brûlante) — ramassées au sol avec les armes améliorées (mitraillette / canon lourd / fusil long) |
 | Supers | Barrage · Charge (dash) · Railgun (perce tout) · Méga-bombe · Saut de choc · Nuée toxique (poison) |
 | Effets spéciaux | Poison · brûlure · ralenti · étourdi (attaques et supers) |
-| Buissons | Se cacher, révélé à moins de 150 px ou après un tir |
-| Fumigènes | Masquent la vision (serveur : snapshot filtré) |
-| Zone | Radium dès 40 s (300 → 900 dégâts/s) — survie uniquement |
-| Cubes | Caisse cassée = +400 PV max et +8 % dégâts |
+| Buissons | Se cacher (patine verte OXIDE), révélé à moins de 150 px ou après un tir |
+| Fumigènes | Masquent la vision (serveur : snapshot filtré par destinataire) |
+| Zone d'oxyde | Compte à rebours de 40 s puis fermeture (300 → 900 dégâts/s) — avant l'ouverture, personne ne prend de dégâts |
+| Cubes | Caisse rouillée cassée = +400 PV max et +8 % dégâts |
 | Régénération | 3 s sans dégâts puis 14 % PV/s |
 
 ## Contrôles — joysticks façon BrawlStars, identiques PC & mobile
 
 - **Déplacer** : moitié gauche de l'écran (joystick) ou ZQSD/WASD/flèches
-- **TIR** : *tap* = tir auto-visé · *maintenir* = rafale · *glisser* = viser puis relâcher
+- **TIR** : *tap* = tir auto-visé · *maintenir* = rafale · *glisser* = viser puis relâcher (en GRENADES ONLY : lance des grenades)
 - **SUPER** : idem, glisser pour viser (clic droit / E en PC)
-- **GRENADE** (duel) : bouton dédié ou touche **F** · **C** change le type (fumigène/flash/glue/feu)
-- **TRANSFO** (cache-cache, chercheur) : touche **H** ou bouton — 7 s déguisé, recharge 14 s ; tirer casse la transformation
-- **EMOTES** 1-4 · **TAG au sol** T
+- **GRENADE** : bouton dédié ou touche **F** · **C** change le type (fumigène/flash/glue/feu)
+- **EMOTES** 1-4 · **TAG au sol** T · **Spectateur** ◀ ▶ (vision omnisciente)
 - PARAMS → Contrôles : Auto / Joysticks / Souris + clavier
 
 ## Social
 
 - **NEWS** : annonces de l'admin, notification en direct
-- **AMIS** : demandes, invitations **party** (même match, même équipe en duo/trio)
-- **BOUTIQUE** : skins presets + **skins dessinables** (éditeur pixel 24×24), tags, emotes
-- **PANNEAU ADMIN** : utilisateurs (ban, trophées), CRUD fighters, **éditeur de cartes** (symétrie, annuler, modèle), news
+- **AMIS** : demandes, présence en ligne, invitations **party** (même match,
+  même équipe — jusqu'à 4 pour le 4v4)
+- **BOUTIQUE** : 11 skins presets + skins dessinables (éditeur pixel 24×24),
+  10 tags au sol, 14 emotes
+- **PANNEAU ADMIN** : utilisateurs (ban, trophées), CRUD **capacités**
+  (tout est modifiable), **éditeur de cartes** (symétrie, annuler, modèle),
+  **TEXTURES** (teinte + pixel art de TOUTES les textures, appliqué en
+  direct), news
 
 ## Architecture
 
 ```
 server/            Node 20+ autoritaire (30 Hz)
   index.js         Express (statique + /api) + WebSocket /ws
-  routes.js        Auth HTTP (uname & pword, bcrypt) + shop + news + amis
-  admin.js         Routes admin (users, fighters CRUD, cartes, news)
+  routes.js        Auth HTTP (uname & pword, bcrypt) + capacités + shop +
+                   textures publiques + news + amis (sans doublons, présence)
+  admin.js         Routes admin (users, capacités CRUD, cartes, textures, news)
   db/              PostgreSQL (prod) ou SQLite (dev) — migration auto au boot
   game/
-    const.js       Constantes : modes (7), grenades, membres, à terre
-    fighters.js    Roster + trophées par rang (source unique)
+    const.js       Constantes : modes (8), grenades, membres, seconde vie
+    capacities.js  Roster des capacités + trophées (source unique)
+    textures-def.js Registre des textures admin-editables (tint + pixel)
     map.js         Cartes (Bunker 2400 / Colisée 3200) + collisions + A*
-    Match.js       Simulation : membres, à terre/revive, manches duel,
-                   grenades (smoke/flash/glue/fire), loot, cache-cache
-    Bots.js        IA : combat, esquive, grenades, loot, props & chercheur
-    GameServer.js  Matchmaking par mode, roster anonymisé (cache-cache), gains
+    Match.js       Simulation : équipes X vs X, seconde vie, membres,
+                   grenades (smoke/flash/glue/fire), loot, zone, gains
+    Bots.js        IA : combat, esquive, grenades (loot + grenOnly), loot
+    GameServer.js  Matchmaking par mode, party entre amis, gains, textures push
 src/               Client (ES modules, PixiJS v8)
-  main.js          Boot, écrans, settings
-  net.js           WebSocket (input, grenade, transformation)
-  ui/              Menu (7 modes), HUD (grenades, membres, à terre…), Shop,
-                   Social (news + amis), Admin (éditeur de cartes)
-  game/            Renderer (loot, fumigènes, feux), GameScene, Controls,
-                   fx, audio synth
-public/            index.html, css, PWA (manifest + service worker), icônes
-scripts/           test_v5_core.js, test_e2e.js, run_e2e_local.sh, sim_match.js
+  main.js          Boot, écrans, settings, textures admin
+  net.js           WebSocket (input, grenade, gsel, party)
+  ui/              Menu (8 modes + route à traits), HUD (grenades, membres,
+                   à terre…), Shop, Social (news + amis), Admin (capacités,
+                   cartes, textures, news), PixelEditor partagé
+  game/            Renderer (halo de capacité, DA rouille), GameScene,
+                   Controls, fx, audio synth
+public/            index.html, css (DA OXIDE), PWA (manifest + SW), icônes
+scripts/           test_v6_core.js, test_v6_ws.js, test_capacities.js,
+                   test_e2e.js, run_e2e_local.sh, sim_match.js, smoke_*.sh
 ```
 
 ## Développement local
@@ -81,11 +92,13 @@ scripts/           test_v5_core.js, test_e2e.js, run_e2e_local.sh, sim_match.js
 ```bash
 npm install
 npm start                          # SQLite locale data/bunker.db, http://localhost:3000
-node scripts/test_v5_core.js       # mécaniques v5 (membres, duel, grenades…)
-npm run sim                        # simulation headless d'un match
-bash scripts/run_e2e_local.sh      # e2e autonome (BDD jetable + serveur :3210)
+node scripts/test_capacities.js    # les 6 capacités (attaques + supers)
+node scripts/test_v6_core.js       # équipes, seconde vie, grenades, vision
+node scripts/test_v6_ws.js         # party 2v2 + grenades only (WS)
+npm run sim                        # simulation headless d'un 4v4
+bash scripts/run_e2e_local.sh      # chaîne complète (BDD jetable + serveur :3210)
 ```
 
-Environnements : voir DEPLOYMENT.md (DATABASE_URL, DB_DRIVER, DB_SSL, SESSION_SECRET,
-ADMIN_USERNAME / ADMIN_PASSWORD…).
+Environnements : voir DEPLOYMENT.md (DATABASE_URL, DB_DRIVER, DB_SSL,
+SESSION_SECRET, ADMIN_USERNAME / ADMIN_PASSWORD…).
 Licence MIT.

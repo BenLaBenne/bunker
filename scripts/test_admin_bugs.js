@@ -6,7 +6,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createDb, db } from '../server/db/index.js';
 import { runMigrations } from '../server/db/schema.js';
-import { upsertFighter, loadFighters } from '../server/game/fighters.js';
+import { upsertCapacity, loadCapacities } from '../server/game/capacities.js';
 import { finalizeMap } from '../server/game/map.js';
 import { runtime } from '../server/game/state.js';
 
@@ -29,6 +29,7 @@ process.env.DB_DRIVER = 'sqlite';
 process.env.SQLITE_FILE = FILE;
 await createDb();
 await runMigrations(db);
+{ const { seed } = await import('../server/db/seed.js'); await seed(db); }
 
 let fails = 0;
 const check = (label, cond, extra = '') => {
@@ -71,7 +72,7 @@ if (newMap) {
   } catch (err) { check('DELETE map par id', false, err.message); }
 } else check('carte de test trouvée pour UPDATE/PUBLISH/DELETE', false);
 
-console.log('=== FIX 2 : POST fighter (ids réels saisis par un admin) ===');
+console.log('=== FIX 2 : POST capacité (ids réels saisis par un admin) ===');
 const payload = (id) => ({
   id, name: 'GUNNER', role: 'Test', trophies: 0, color: '#ff6ea0',
   hp: 3400, speed: 220, ammo: 3, reload: 1.5, scale: 1, descr: 'test',
@@ -80,17 +81,17 @@ const payload = (id) => ({
 });
 for (const [id, expected] of [['gunner_2', 'gunner_2'], ['Gunner-2', 'gunner_2'], ['le tank', 'le_tank'],
                               ['É-clair', 'e_clair'], ['  SNIPER  ', 'sniper']]) {
-  const out = await upsertFighter(db, payload(id));
-  const got = out.fighter ? out.fighter.id : out.error;
+  const out = await upsertCapacity(db, payload(id));
+  const got = out.capacity ? out.capacity.id : out.error;
   check(`id="${id}" → ${expected}`, got === expected, 'reçu : ' + got);
 }
-const bad = await upsertFighter(db, payload(''));
+const bad = await upsertCapacity(db, payload(''));
 check('id vide → BAD_ID (code précis)', bad.error === 'BAD_ID', bad.error);
-const noAtk = await upsertFighter(db, { ...payload('x2'), name: 'XY', attack: { kind: 'wrong' } });
+const noAtk = await upsertCapacity(db, { ...payload('x2'), name: 'XY', attack: { kind: 'wrong' } });
 check('attack invalide → BAD_ATTACK', noAtk.error === 'BAD_ATTACK', noAtk.error);
 
-const roster = await loadFighters(db);
-check('roster rechargé avec les ajouts', roster.length === 4,
+const roster = await loadCapacities(db);
+check('roster rechargé avec les ajouts (6 seed + 4 ajouts)', roster.length === 10,
   roster.map(f => f.id).join(', '));
 
 console.log(fails === 0 ? '\nTOUS LES CORRECTIFS VERIFIES' : `\n${fails} ÉCHEC(S)`);

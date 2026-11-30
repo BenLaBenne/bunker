@@ -1,7 +1,7 @@
 {
   "name": "oxide",
-  "version": "5.0.0",
-  "description": "OXIDE — survival showdown 2D multijoueur (PWA, serveur autoritaire WebSocket, PC + mobile) : 7 modes, membres à perdre, grenades, cache-cache",
+  "version": "6.0.0",
+  "description": "OXIDE v2 — showdown 2D (PWA, serveur autoritaire WebSocket, PC + mobile) : modes 1v1/2v2/3v3/4v4 + Grenades Only, capacités à cercle coloré, seconde vie, membres, route des trophées",
   "type": "module",
   "main": "server/index.js",
   "scripts": {

@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <title>OXIDE — Survival Showdown</title>
-  <meta name="description" content="OXIDE : survival showdown 2D façon BrawlStars — 7 modes (survie solo/duo/trio, DM, TDM, Duel 1v1 en manches, Cache-cache), membres à perdre (bras/jambes), grenades, fighters à débloquer, boutique, emotes et tags.">
-  <meta name="theme-color" content="#0c0e12">
+  <title>OXIDE — 1v1 · 2v2 · 3v3 · 4v4 · Grenades Only</title>
+  <meta name="description" content="OXIDE : showdown 2D façon BrawlStars — modes 1v1, 2v2, 3v3, 4v4 et GRENADES ONLY, seconde vie (à terre 5 s), membres à perdre, capacités à débloquer avec cercle coloré, boutique, emotes et tags.">
+  <meta name="theme-color" content="#12100d">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -19,7 +19,7 @@
   <section id="screen-auth" class="screen" hidden>
     <div class="center-col">
       <div class="logo">OXIDE</div>
-      <div class="tagline">Survival Showdown · 7 modes · membres · grenades · cache-cache</div>
+      <div class="tagline">Rouille &amp; acier · 1v1 · 2v2 · 3v3 · 4v4 · GRENADES ONLY</div>
       <div class="card auth-card">
         <div class="tabs">
           <button id="tab-login" class="tab active">Connexion</button>
@@ -30,7 +30,7 @@
         <div id="auth-err" class="err" hidden></div>
         <button id="auth-go" class="btn btn-primary">SE CONNECTER</button>
       </div>
-      <div class="footnote">Progression sauvegardée : trophées, fighters, pièces, skins.</div>
+      <div class="footnote">Progression sauvegardée : trophées, capacités, pièces, skins.</div>
     </div>
   </section>
 
@@ -58,16 +58,16 @@
     </div>
   </section>
 
-  <!-- ROUTE DES TROPHÉES -->
+  <!-- ROUTE DES TROPHÉES (droite à traits) -->
   <section id="screen-trophies" class="screen" hidden>
     <div class="topbar">
       <div class="player-card"><b id="tr-total">0</b><span>TROPHÉES</span></div>
       <button id="btn-trophies-back" class="btn btn-ghost">RETOUR</button>
     </div>
     <div class="center-col wide">
-      <div id="tr-progress" class="tr-progress"></div>
+      <div id="tr-next" class="tr-progress"></div>
       <div id="tr-road" class="tr-road"></div>
-      <div class="footnote">Gagne des trophées (rang 1 → +8, rang 2 → +6…) pour débloquer de nouveaux fighters.</div>
+      <div class="footnote">La droite des trophées : chaque trait marque un déblocage. Victoire +8 trs · défaite −3 trs. Touche une capacité pour la choisir.</div>
     </div>
   </section>
 
@@ -85,7 +85,6 @@
       </div>
       <div id="shop-body"></div>
     </div>
-    <div id="shop-editor" hidden></div>
   </section>
 
   <!-- NEWS -->
@@ -108,7 +107,7 @@
   <!-- AMIS -->
   <section id="screen-friends" class="screen" hidden>
     <div class="topbar">
-      <div class="player-card"><b>AMIS</b><span>Jouez ensemble, même partie</span></div>
+      <div class="player-card"><b>AMIS</b><span>Jouez ensemble, même équipe</span></div>
       <button id="btn-friends-back" class="btn btn-ghost">RETOUR</button>
     </div>
     <div class="center-col wide">
@@ -119,7 +118,7 @@
         <div class="admin-actions"><button id="btn-friend-add" class="mini-btn primary">+ AJOUTER</button></div>
       </div>
       <div id="friends-list"></div>
-      <div class="footnote">Invité en party ? Vous entrerez dans la MÊME partie — même équipe en duo et trio (party de 3 max).</div>
+      <div class="footnote">Invité en party ? Vous entrerez dans la MÊME partie, même équipe — party de 4 max (parfait en 4v4).</div>
     </div>
   </section>
 
@@ -150,17 +149,17 @@
     </div>
   </section>
 
-  <!-- FILE D'ATTENTE + SÉLECTION DU FIGHTER -->
+  <!-- FILE D'ATTENTE + SÉLECTION DE LA CAPACITÉ -->
   <section id="screen-queue" class="screen overlay" hidden>
     <div class="card queue-card">
       <b id="queue-title">Recherche de joueurs…</b>
-      <div class="queue-mode-line">MODE : <b id="queue-mode">SOLO</b></div>
+      <div class="queue-mode-line">MODE : <b id="queue-mode">1V1</b></div>
       <div id="queue-cd">—</div>
       <div id="queue-n"></div>
       <div class="queue-fighter-sel">
-        <span>Ton fighter :</span><b id="queue-fighter-name">RANGER</b>
+        <span>Ta capacité :</span><b id="queue-cap-name">FUSION</b>
       </div>
-      <div id="queue-fighters" class="fighter-row"></div>
+      <div id="queue-caps" class="fighter-row"></div>
       <div class="footnote">Glisse sur TIR pour viser, relâche pour tirer · tap = tir auto-visé</div>
       <button id="btn-cancel-queue" class="btn btn-ghost">Annuler</button>
     </div>
@@ -175,13 +174,15 @@
     <div class="center-col wide admin-wrap">
       <div class="tabs admin-tabs">
         <button id="atab-users" class="tab active">UTILISATEURS</button>
-        <button id="atab-fighters" class="tab">FIGHTERS</button>
+        <button id="atab-caps" class="tab">CAPACITÉS</button>
         <button id="atab-maps" class="tab">CARTES</button>
+        <button id="atab-textures" class="tab">TEXTURES</button>
         <button id="atab-news" class="tab">NEWS</button>
       </div>
       <div id="admin-users"></div>
-      <div id="admin-fighters" hidden></div>
+      <div id="admin-caps" hidden></div>
       <div id="admin-maps" hidden></div>
+      <div id="admin-textures" hidden></div>
       <div id="admin-news" hidden></div>
     </div>
   </section>

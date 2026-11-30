@@ -1,18 +1,20 @@
-// src/ui/Menu.js — Écrans DOM : authentification (uname & pword), menu principal
-// (choix du MODE + JOUER), route des Trophées (fighters à débloquer), sélection
-// du fighter avant le départ, paramètres, boutique/news/amis (badges, pièces).
+// src/ui/Menu.js — Écrans DOM OXIDE v2 : authentification (uname & pword),
+// menu principal (choix du MODE + JOUER), ROUTE DES TROPHÉES en droite à
+// traits (ce qui se débloque à X trs), sélection de la CAPACITÉ avant le
+// départ, paramètres, boutique/news/amis (badges, pièces).
 import { sfx } from '../audio.js';
 
-const hex = (c) => '#' + (c || 0x4aa3ff).toString(16).padStart(6, '0');
+const hex = (c) => '#' + Number(c || 0x3adcd4).toString(16).padStart(6, '0');
 
 const MODES_UI = [
-  ['solo', 'SOLO', '1 contre tous'],
-  ['duo', 'DUO', 'équipes de 2'],
-  ['trio', 'TRIO', 'équipes de 3'],
-  ['dm', 'DM', 'chaque joueur pour soi — kills'],
-  ['tdm', 'TDM', '5 contre 5, kills'],
-  ['duel', 'DUEL 1v1', '3 manches · grenades & armes'],
-  ['prophunt', 'CACHE-CACHE', 'trouve le joueur parmi les bots']
+  ['1v1', '1v1', 'duel en colisée'],
+  ['2v2', '2v2', 'équipes de 2'],
+  ['3v3', '3v3', 'équipes de 3'],
+  ['4v4', '4v4', 'équipes de 4'],
+  ['1v1g', '1v1 GRENADES', 'grenades infinies'],
+  ['2v2g', '2v2 GRENADES', '2×2 · grenades infinies'],
+  ['3v3g', '3v3 GRENADES', '3×3 · grenades infinies'],
+  ['4v4g', '4v4 GRENADES', '4×4 · grenades infinies']
 ];
 
 export class Menu {
@@ -31,22 +33,22 @@ export class Menu {
       btnShop: $('btn-shop'), btnNews: $('btn-news'), newsBadge: $('news-badge'),
       btnFriends: $('btn-friends'),
       modePicker: $('mode-picker'),
-      trTotal: $('tr-total'), trProgress: $('tr-progress'), trRoad: $('tr-road'),
+      trTotal: $('tr-total'), trRoad: $('tr-road'), trNext: $('tr-next'),
       btnTrophiesBack: $('btn-trophies-back'),
       setControls: $('set-controls'), setQuality: $('set-quality'),
       setSound: $('set-sound'), setVibrate: $('set-vibrate'),
       logout: $('btn-logout'), paramsBack: $('btn-params-back'),
       queueTitle: $('queue-title'), queueCd: $('queue-cd'), queueN: $('queue-n'),
       queueMode: $('queue-mode'),
-      queueFighters: $('queue-fighters'), queueFighterName: $('queue-fighter-name'),
+      queueCaps: $('queue-caps'), queueCapName: $('queue-cap-name'),
       cancelQueue: $('btn-cancel-queue')
     };
 
     this.mode = 'login';
-    this.fightersData = null;
-    this.selectedFighter = 'ranger';
-    this.selectedMode = localStorage.getItem('bk_mode') || 'solo';
-    if (!MODES_UI.some(m => m[0] === this.selectedMode)) this.selectedMode = 'solo';
+    this.capsData = null;
+    this.selectedCap = 'fusion';
+    this.selectedMode = localStorage.getItem('bk_mode') || '1v1';
+    if (!MODES_UI.some(m => m[0] === this.selectedMode)) this.selectedMode = '1v1';
     this.el.tabLogin.addEventListener('click', () => this.setMode('login'));
     this.el.tabRegister.addEventListener('click', () => this.setMode('register'));
     this.el.go.addEventListener('click', () => this.submit());
@@ -78,15 +80,15 @@ export class Menu {
     [this.el.setControls, this.el.setQuality, this.el.setSound, this.el.setVibrate].forEach(el =>
       el.addEventListener('change', () => this.cb.onSettings(this.readSettings())));
 
-    // Sélection de fighter (écran trophées + file d'attente) : délégation de clic
+    // Sélection de capacité (route des trophées + file d'attente) : délégation
     const pickHandler = (e) => {
-      const card = e.target.closest('[data-fighter]');
-      if (!card || card.classList.contains('locked')) return;
+      const node = e.target.closest('[data-cap]');
+      if (!node || node.classList.contains('locked')) return;
       sfx.play('click');
-      this.selectFighter(card.dataset.fighter);
+      this.selectCap(node.dataset.cap);
     };
     this.el.trRoad.addEventListener('click', pickHandler);
-    this.el.queueFighters.addEventListener('click', pickHandler);
+    this.el.queueCaps.addEventListener('click', pickHandler);
   }
 
   setMode(m) {
@@ -158,15 +160,17 @@ export class Menu {
     if (this.el.menuCoins) this.el.menuCoins.textContent = `${user.coins || 0} pièces`;
     const k = user.kills || 0, w = user.wins || 0, m = user.matches || 0;
     this.el.stats.textContent = `${w} victoires · ${k} éliminations · ${m} parties`;
-    if (user.fighter) this.selectedFighter = user.fighter;
+    if (user.cap) this.selectedCap = user.cap;
+    else if (user.fighter) this.selectedCap = user.fighter;
     // Bouton ADMIN uniquement pour is_admin = 1
     if (this.el.btnAdmin) this.el.btnAdmin.hidden = !user.is_admin;
   }
 
   // ---------- Choix du MODE ----------
   renderModePicker() {
-    this.el.modePicker.innerHTML = MODES_UI.map(([key, label, sub]) => `
-      <button class="mode-btn ${this.selectedMode === key ? 'selected' : ''}" data-mode="${key}">
+    this.el.modePicker.innerHTML = MODES_UI.map(([key, label, sub], i) => `
+      <button class="mode-btn ${this.selectedMode === key ? 'selected' : ''} ${key.endsWith('g') ? 'gren' : ''}"
+              data-mode="${key}">
         <b>${label}</b><span>${sub}</span>
       </button>`).join('');
   }
@@ -178,81 +182,86 @@ export class Menu {
     this.el.newsBadge.textContent = n > 9 ? '9+' : n;
   }
 
-  // ---------- Route des Trophées ----------
-  setFighters(data) {
-    this.fightersData = data;
-    if (data && data.selected) this.selectedFighter = data.selected;
+  // ================= ROUTE DES TROPHÉES =================
+  setCaps(data) {
+    this.capsData = data;
+    if (data && data.selected) this.selectedCap = data.selected;
   }
 
+  /** ROUTE DES TROPHÉES : une DROITE avec des TRAITS — chaque trait marque un
+   *  déblocage « à X trs », positionné proportionnellement au total. Le
+   *  curseur du joueur glisse sur la ligne. Chaque nœud est cliquable. */
   renderTrophies() {
-    const data = this.fightersData;
+    const data = this.capsData;
     if (!data) return;
     this.el.trTotal.textContent = data.trophies;
-    // progression vers le prochain déblocage
-    const locked = data.fighters.filter(f => !f.unlocked).sort((a, b) => a.trophies - b.trophies);
-    const next = locked[0];
+    const caps = data.capacities.slice().sort((a, b) => a.trophies - b.trophies);
+    const maxTr = Math.max(...caps.map(c => c.trophies), data.trophies, 100);
+    const pct = (v) => Math.max(0, Math.min(100, (v / maxTr) * 100));
+
+    const next = caps.find(c => !c.unlocked);
     if (next) {
-      const prevT = Math.max(0, ...data.fighters.filter(f => f.unlocked).map(f => f.trophies));
+      const prevT = Math.max(0, ...caps.filter(c => c.unlocked).map(c => c.trophies));
       const span = Math.max(1, next.trophies - prevT);
-      const pct = Math.max(0, Math.min(100, ((data.trophies - prevT) / span) * 100));
-      this.el.trProgress.innerHTML =
-        `Prochain fighter : <b style="color:${hex(next.color)}">${next.name}</b> — ${next.trophies} trophées requis
-         <div class="bar"><i style="width:${pct.toFixed(1)}%"></i><em>${data.trophies} / ${next.trophies}</em></div>`;
+      const p = Math.max(0, Math.min(100, ((data.trophies - prevT) / span) * 100));
+      this.el.trNext.innerHTML =
+        `Prochaine capacité : <b style="color:${hex(next.color)}">${next.name}</b> à ${next.trophies} trs
+         <div class="bar"><i style="width:${p.toFixed(1)}%"></i><em>${data.trophies} / ${next.trophies}</em></div>`;
     } else {
-      this.el.trProgress.innerHTML = "Tous les fighters sont débloqués. Légende d'OXIDE !";
+      this.el.trNext.innerHTML = "Toutes les capacités sont débloquées. Légende d'OXIDE !";
     }
-    this.el.trRoad.innerHTML = data.fighters.map(f => {
-      const sel = f.id === this.selectedFighter;
+
+    // Nœuds posés sur la droite (traits verticaux + carte au survol/clic)
+    const nodes = caps.map(c => {
+      const sel = c.id === this.selectedCap;
+      const left = pct(c.trophies);
       return `
-      <div class="fighter-card ${f.unlocked ? 'unlocked' : 'locked'} ${sel ? 'selected' : ''}"
-           data-fighter="${f.id}" style="--fc:${hex(f.color)}">
-        <div class="fc-head">
-          <i class="fc-dot"></i>
-          <b>${f.name}</b>
-          <span class="fc-role">${f.role}</span>
+      <div class="tr-node ${c.unlocked ? 'unlocked' : 'locked'} ${sel ? 'selected' : ''}"
+           data-cap="${c.id}" style="--fc:${hex(c.color)}; left:${left}%">
+        <i class="tr-tick"></i>
+        <div class="tr-card">
+          <b>${c.name}</b>
+          <span>${c.role}</span>
+          <em class="tr-thresh">${c.trophies} trs</em>
           ${sel ? '<em class="fc-badge">CHOISI</em>' : ''}
+          ${c.unlocked ? '' : `<em class="tr-lock">🔒</em>`}
         </div>
-        <div class="fc-stats">
-          <div><span>PV</span><b>${f.hp}</b></div>
-          <div><span>VITESSE</span><b>${f.speed}</b></div>
-          <div><span>DÉGÂTS</span><b>${f.attack.dmg}${f.attack.pellets > 1 ? '×' + f.attack.pellets : ''}</b></div>
-          <div><span>PORTÉE</span><b>${f.attack.range}</b></div>
-          <div><span>MUNITIONS</span><b>${f.ammo}</b></div>
-        </div>
-        <div class="fc-desc"><b>${f.attack.name}</b> — ${f.desc}</div>
-        <div class="fc-super"><b>SUPER : ${f.super.name}</b> — ${f.super.desc}</div>
-        ${f.unlocked ? '' : `<div class="fc-lock">🔒 ${f.trophies} trophées pour débloquer</div>`}
       </div>`;
     }).join('');
+    // Curseur « toi » sur la droite
+    const you = `<div class="tr-you" style="left:${pct(data.trophies)}%"><i></i><span>${data.trophies} trs</span></div>`;
+    this.el.trRoad.innerHTML = `
+      <div class="tr-line"><i class="tr-line-fill" style="width:${pct(data.trophies)}%"></i></div>
+      ${nodes}${you}`;
   }
 
-  // ---------- Sélection du fighter (avant le départ de la partie) ----------
-  renderQueueFighters() {
-    const data = this.fightersData;
+  // ---------- Sélection de la capacité (avant le départ de la partie) ----------
+  renderQueueCaps() {
+    const data = this.capsData;
     if (!data) return;
-    this.el.queueFighters.innerHTML = data.fighters.map(f => {
-      const sel = f.id === this.selectedFighter;
+    this.el.queueCaps.innerHTML = data.capacities.map(c => {
+      const sel = c.id === this.selectedCap;
       return `
-      <button class="fighter-mini ${f.unlocked ? '' : 'locked'} ${sel ? 'selected' : ''}"
-              data-fighter="${f.id}" style="--fc:${hex(f.color)}" ${f.unlocked ? '' : 'disabled'}>
-        <b>${f.name}</b>
-        <span>${f.attack.kind === 'melee' ? 'MÊLÉE' : f.attack.kind === 'lob' ? 'LOB' : 'TIR'} · ${f.hp} PV</span>
-        ${f.unlocked ? '' : `<em>🔒 ${f.trophies}</em>`}
+      <button class="fighter-mini ${c.unlocked ? '' : 'locked'} ${sel ? 'selected' : ''}"
+              data-cap="${c.id}" style="--fc:${hex(c.color)}" ${c.unlocked ? '' : 'disabled'}>
+        <b>${c.name}</b>
+        <span>${c.attack.kind === 'melee' ? 'MÊLÉE' : c.attack.kind === 'lob' ? 'LOB' : 'TIR'} · ${c.hp} PV</span>
+        ${c.unlocked ? '' : `<em>🔒 ${c.trophies}</em>`}
       </button>`;
     }).join('');
-    const cur = data.fighters.find(f => f.id === this.selectedFighter);
-    this.el.queueFighterName.textContent = cur ? cur.name : 'RANGER';
-    this.el.queueFighterName.style.color = cur ? hex(cur.color) : '#4aa3ff';
+    const cur = data.capacities.find(c => c.id === this.selectedCap);
+    this.el.queueCapName.textContent = cur ? cur.name : 'FUSION';
+    this.el.queueCapName.style.color = cur ? hex(cur.color) : '#3adcd4';
   }
 
-  selectFighter(id) {
-    if (!this.fightersData) return;
-    const f = this.fightersData.fighters.find(x => x.id === id);
-    if (!f || !f.unlocked) return;
-    this.selectedFighter = id;
+  selectCap(id) {
+    if (!this.capsData) return;
+    const c = this.capsData.capacities.find(x => x.id === id);
+    if (!c || !c.unlocked) { this.cb.onCapLocked && this.cb.onCapLocked(c); return; }
+    this.selectedCap = id;
     this.renderTrophies();
-    this.renderQueueFighters();
-    this.cb.onFighterPick(id);
+    this.renderQueueCaps();
+    this.cb.onCapPick(id);
   }
 
   showQueue(cd, n) {
@@ -260,9 +269,9 @@ export class Menu {
     this.el.queue.hidden = false;
     if (this.el.queueMode) {
       const m = MODES_UI.find(x => x[0] === this.selectedMode);
-      this.el.queueMode.textContent = m ? m[1] : 'SOLO';
+      this.el.queueMode.textContent = m ? m[1] : '1V1';
     }
-    this.renderQueueFighters();
+    this.renderQueueCaps();
     this.updateQueue(cd, n);
   }
   updateQueue(cd, n) {
@@ -273,7 +282,7 @@ export class Menu {
       this.el.queueTitle.textContent = 'Recherche de joueurs…';
       this.el.queueCd.textContent = '—';
     }
-    this.el.queueN.textContent = `${n} joueur${n > 1 ? 's' : ''} en file — les bots complètent la partie`;
+    this.el.queueN.textContent = `${n} joueur${n > 1 ? 's' : ''} en file — les bots complètent les équipes`;
   }
   hideQueue() { this.el.queue.hidden = true; }
 

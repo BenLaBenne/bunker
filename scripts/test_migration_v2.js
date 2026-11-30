@@ -1,7 +1,7 @@
 // scripts/test_migration_v2.js — Reproduit l'état EXACT de la base v2 de
 // production (ancienne table `fighters` sans role/attack/super, ancienne table
-// `maps` au format 2, users sans colonne `fighter`) puis exécute le boot v3
-// (migrations + seed + roster) et vérifie la montée de version.
+// `maps` au format 2, users sans colonne `fighter`) puis exécute le boot
+// OXIDE v2 (migrations + seed + roster de CAPACITÉS) et vérifie la montée.
 import { DatabaseSync } from 'node:sqlite';
 
 const FILE = process.argv[2] || '/tmp/bunker_v2_sim.db';
@@ -71,7 +71,7 @@ v2.prepare(`INSERT INTO maps (id, name, name_en, description, description_en, da
 v2.close();
 console.log('[sim] base v2 reconstruite :', FILE);
 
-// ---- Boot v3 complet contre cette base ----
+// ---- Boot OXIDE v2 complet contre cette base ----
 process.env.DB_DRIVER = 'sqlite';
 process.env.SQLITE_FILE = FILE;
 process.env.ADMIN_USERNAME = 'V2Admin';
@@ -79,12 +79,12 @@ process.env.ADMIN_PASSWORD = 'pass1234';
 const { createDb, db } = await import('../server/db/index.js');
 const { runMigrations } = await import('../server/db/schema.js');
 const { seed } = await import('../server/db/seed.js');
-const { loadFighters, FIGHTERS } = await import('../server/game/fighters.js');
+const { loadCapacities, CAPACITIES, DEFAULT_CAPACITIES } = await import('../server/game/capacities.js');
 
 await createDb();
 await runMigrations(db);
 await seed(db);
-const roster = await loadFighters(db);
+const roster = await loadCapacities(db);
 
 let fails = 0;
 const check = (label, cond, extra = '') => {
@@ -92,38 +92,44 @@ const check = (label, cond, extra = '') => {
   if (!cond) fails++;
 };
 
-// users : colonne fighter ajoutée, comptes v2 conservés
+// users : colonne fighter ajoutée, comptes v2 conservés, réaffectés à « fusion »
 const users = await db.query('SELECT uname, is_admin, fighter, trophies FROM users ORDER BY id');
 check('users conservés (2)', users.length === 2, users.map(u => u.uname).join(', '));
-check('users.fighter ajouté', users.every(u => (u.fighter || '') === 'ranger'));
+check('users.fighter réaffecté à fusion', users.every(u => (u.fighter || '') === 'fusion'));
 check('V2Admin toujours admin', users.some(u => u.uname === 'V2Admin' && Number(u.is_admin) === 1));
 
-// fighters : 5 lignes v2 supprimées, 6 defaults seedés, roster jouable
+// fighters (capacités) : lignes v2 remplacées par le roster OXIDE v2
 const frows = await db.query('SELECT id FROM fighters ORDER BY sort, id');
-check('fighters = 6 defaults v3', frows.length === 6,
+check('capacités = 6 defaults v2', frows.length === 6,
   frows.map(f => f.id).join(', '));
 check('lignes v2 supprimées', !frows.some(f => ['rust', 'brick', 'volt', 'mole', 'wraith'].includes(f.id)));
-check('roster chargé = 6', roster.length === 6 && FIGHTERS.length === 6);
+check('roster chargé = 6', roster.length === 6 && CAPACITIES.length === 6);
 check('roster : ids + stats uniques',
-  roster.every(f => f.attack && f.super && f.hp >= 800 && f.speed >= 140) &&
-  new Set(roster.map(f => f.id)).size === 6);
+  roster.every(c => c.attack && c.super && c.hp >= 800 && c.speed >= 140) &&
+  new Set(roster.map(c => c.id)).size === 6);
+check('set par défaut présent', DEFAULT_CAPACITIES.every(c => frows.some(f => f.id === c.id)),
+  DEFAULT_CAPACITIES.map(c => c.id).join(', '));
 check('admin env promu (pas de doublon)', frows.length === 6 && users.length === 2);
 
-// maps : ligne v2 supprimée, Bunker v3 seedé et publiée
+// maps : ligne v2 supprimée, Bunker seedé et publiée
 const mrows = await db.query('SELECT name, data, published FROM maps');
 const dataOk = mrows.length === 1 && mrows[0].name === 'Bunker' && Number(mrows[0].published) === 1;
 const parsed = dataOk ? JSON.parse(mrows[0].data) : null;
 check('maps = 1 carte « Bunker » publiée', dataOk, mrows.map(m => m.name).join(', '));
-check('carte v3 : murs intérieurs + caisses',
+check('carte v2 : murs intérieurs + caisses',
   !!parsed && parsed.walls.length > 4 && parsed.crates.length > 0,
   parsed ? `${parsed.walls.length} murs / ${parsed.crates.length} caisses` : '');
 check('carte v2 « Bunker A-7 » supprimée', mrows.length === 1 && mrows[0].name === 'Bunker');
+
+// table textures (admin) : créée par migration
+const trows = await db.query(`SELECT name FROM sqlite_master WHERE type='table' AND name='textures'`);
+check('table textures créée', trows.length === 1);
 
 // ré-idempotence : second boot sans dégât
 await seed(db);
 const frows2 = await db.query('SELECT id FROM fighters');
 const mrows2 = await db.query('SELECT id FROM maps');
-check('seed ré-idempotent (6 fighters / 1 map)', frows2.length === 6 && mrows2.length === 1);
+check('seed ré-idempotent (6 capacités / 1 map)', frows2.length === 6 && mrows2.length === 1);
 
 console.log(fails === 0 ? '\n[sim] TOUS LES TESTS PASSENT' : `\n[sim] ${fails} ÉCHEC(S)`);
 process.exit(fails === 0 ? 0 : 1);

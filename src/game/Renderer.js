@@ -1,9 +1,10 @@
-// src/game/Renderer.js — Rendu Pixi du monde : sol pré-cuit (1 texture), murs
-// vectoriels, buissons au-dessus des unités, sprites groupés par calque.
-// Chaque fighter a son arme, son corps à l'échelle et ses projectiles.
-// BOUTIQUE : skins (presets + dessins personnalisés), emotes (bulles au-dessus
-// des persos), tags (sprays au sol). Équipes : couleurs de nom TDM bleu/rouge,
-// camarades verts en duo/trio. Optimisé mobile : zéro filtre, peu de draw calls.
+// src/game/Renderer.js — Rendu Pixi du monde OXIDE : sol pré-cuit (1 texture),
+// murs vectoriels oxydés, buissons de patine au-dessus des unités, sprites
+// groupés par calque. Chaque unité porte le MÊME corps + un CERCLE AU-DESSUS
+// DE LA TÊTE à la couleur de sa CAPACITÉ (signature visuelle OXIDE v2) ;
+// corps teintés par équipe (bleu oxydé / rouille). BOUTIQUE : skins (presets +
+// dessins personnalisés), emotes (bulles), tags (sprays au sol). TEXTURES
+// ADMIN : teintes + pixel art via tex.colors / tex.pxGrid.
 import { pixelsToTexture } from './textures.js';
 
 // Taille logique d'un sprite d'emote (48 px générés, affichés à ~40)
@@ -49,7 +50,7 @@ export class Renderer {
     this.layers.cloud.addChild(this.smokeG, this.fireG);
     this.wallCount = 0;
     this.t = 0;
-    this.fighterOf = () => null;
+    this.capOf = () => null;
     this.customTexCache = new Map();  // JSON dessin → texture (réutilisée)
   }
 
@@ -59,26 +60,33 @@ export class Renderer {
     return this.customTexCache.get(key);
   }
 
+  /** Facteur d'échelle pour une texture redessinée au pixel (grid → taille logique). */
+  pxFit(key) {
+    const g = this.tex.pxGrid && this.tex.pxGrid[key];
+    return g ? g.lw / g.w : 1;
+  }
+
   // ---------- Construction de la carte ----------
   buildMap(map, cfg) {
     this.cfg = cfg;
     this.map = map;
     this.W = map.world || 2400;
+    const C = this.tex.colors || {};
 
     // Sol : une seule RenderTexture (murs inclus en vectoriel au-dessus)
     const g = new PIXI.Graphics();
-    g.rect(0, 0, this.W, this.W).fill(0x1d2027);
+    g.rect(0, 0, this.W, this.W).fill(C.floor ?? 0x1a1c22);
     // dalles béton
     for (let i = 0; i <= this.W; i += 300) {
-      g.rect(i - 1, 0, 2, this.W).fill({ color: 0x39404d, alpha: 0.10 });
-      g.rect(0, i - 1, this.W, 2).fill({ color: 0x39404d, alpha: 0.10 });
+      g.rect(i - 1, 0, 2, this.W).fill({ color: C.floor_line ?? 0x33363f, alpha: 0.10 });
+      g.rect(0, i - 1, this.W, 2).fill({ color: C.floor_line ?? 0x33363f, alpha: 0.10 });
     }
-    // taches usées (déterministes)
+    // taches d'oxyde (déterministes)
     let seed = 7;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < 70; i++) {
       const x = rnd() * this.W, y = rnd() * this.W, w = 60 + rnd() * 220, h = 60 + rnd() * 220;
-      g.roundRect(x, y, w, h, 30).fill({ color: rnd() > 0.5 ? 0x14171d : 0x262b34, alpha: 0.35 });
+      g.roundRect(x, y, w, h, 30).fill({ color: rnd() > 0.5 ? C.floor_stain ?? 0x241a12 : 0x101216, alpha: 0.4 });
     }
     // ombres portées des murs
     for (const [x, y, w, h] of map.walls) {
@@ -90,42 +98,43 @@ export class Renderer {
     this.floorSpr = new PIXI.Sprite(rt);
     this.layers.floor.addChild(this.floorSpr);
 
-    // Murs vectoriels (nets à tout zoom)
+    // Murs vectoriels (nets à tout zoom) : acier oxydé, arête rouille
     const wg = new PIXI.Graphics();
     for (const [x, y, w, h] of map.walls) {
-      wg.roundRect(x, y, w, h, 5).fill(0x454d5c);
-      wg.roundRect(x, y, w, h, 5).stroke({ width: 3, color: 0x5c6679 });
+      wg.roundRect(x, y, w, h, 5).fill(C.wall ?? 0x46403a);
+      wg.roundRect(x, y, w, h, 5).stroke({ width: 3, color: C.wall_edge ?? 0xb56a28 });
       // face inférieure droite plus sombre (relief)
-      if (w > h) wg.rect(x + 2, y + h - 7, w - 4, 5).fill({ color: 0x2c323e, alpha: 0.8 });
-      else wg.rect(x + w - 7, y + 2, 5, h - 4).fill({ color: 0x2c323e, alpha: 0.8 });
+      if (w > h) wg.rect(x + 2, y + h - 7, w - 4, 5).fill({ color: C.wall_shade ?? 0x2a2622, alpha: 0.85 });
+      else wg.rect(x + w - 7, y + 2, 5, h - 4).fill({ color: C.wall_shade ?? 0x2a2622, alpha: 0.85 });
     }
     this.layers.walls.addChild(wg);
     this.wallCount = map.walls.length;
 
-    // Buissons (au-dessus des unités)
+    // Buissons de patine verte (au-dessus des unités)
     const bg = new PIXI.Graphics();
     seed = 42;
     for (const [x, y, w, h] of map.bushes) {
-      bg.roundRect(x + 4, y + 6, w, h, 40).fill({ color: 0x0d1a12, alpha: 0.5 });
-      bg.roundRect(x, y, w, h, 40).fill(0x1c3a28);
+      bg.roundRect(x + 4, y + 6, w, h, 40).fill({ color: C.bush_dark ?? 0x0d2019, alpha: 0.5 });
+      bg.roundRect(x, y, w, h, 40).fill(C.bush ?? 0x1f4a3d);
       const n = Math.max(4, Math.floor(w * h / 4200));
       for (let i = 0; i < n; i++) {
         const bx = x + 16 + rnd() * (w - 32), by = y + 16 + rnd() * (h - 32);
         const r = 14 + rnd() * 16;
-        bg.circle(bx, by, r).fill(0x245234);
-        bg.circle(bx - r * 0.3, by - r * 0.3, r * 0.5).fill({ color: 0x397a4c, alpha: 0.7 });
+        bg.circle(bx, by, r).fill(C.bush_leaf ?? 0x2e6b52);
+        bg.circle(bx - r * 0.3, by - r * 0.3, r * 0.5).fill({ color: C.bush_leaf ?? 0x2e6b52, alpha: 0.7 });
       }
     }
     bg.alpha = 0.94;
     this.layers.bushes.addChild(bg);
 
-    // Caisses
+    // Caisses (barils rouillés)
     for (const s of this.crateSprites) s.destroy();
+    const crateK = this.pxFit('crate');
     this.crateSprites = map.crates.map(c => {
       const s = new PIXI.Sprite(this.tex.crate);
       s.anchor.set(0.5);
       s.position.set(c.x, c.y);
-      s.scale.set((26 * 2) / 50);
+      s.scale.set((26 * 2) / 50 * crateK);
       this.layers.ground.addChild(s);
       return s;
     });
@@ -145,84 +154,84 @@ export class Renderer {
     this.emoteBubbles.clear();
     this.aimG.clear();
     this.zoneG.clear();
+    this._zr = -1;
   }
 
-  /** fightersById : Map id → fighter (stats + couleur d'accent). Les entrées du
-   *  roster portent maintenant team, skin, tag, emotes (descripteurs boutique). */
-  setRoster(roster, colors, youId, fightersById) {
-    this.fighterOf = (id) => {
-      const r = roster.find(x => x.id === id);
-      return r && fightersById ? fightersById.get(r.fighter) : null;
-    };
+  /** roster : {id, uname, bot, color, cap, capColor, team, skin, tag, emotes}
+   *  capsById : Map id → capacité (pour choisir la texture d'arme). */
+  setRoster(roster, colors, youId, capsById = null) {
     for (const [, v] of this.unitViews) v.container.destroy();
     this.unitViews.clear();
     this.youId = youId;
     const meRow = roster.find(r => r.id === youId);
     this.youTeam = meRow ? meRow.team : -1;
-    this.teamMode = roster.some(r => r.team !== undefined) &&
-      new Set(roster.map(r => r.team)).size < roster.length;
+    this.teamMode = true;
     for (const r of roster) {
-      const F = fightersById ? fightersById.get(r.fighter) : null;
       const c = new PIXI.Container();
       const shadow = new PIXI.Sprite(this.tex.shadow);
       shadow.anchor.set(0.5); shadow.position.set(0, 18); shadow.scale.set(1.1);
       const base = new PIXI.Sprite(this.tex.ring);
       base.anchor.set(0.5); base.scale.set(0.9); base.visible = r.id === youId;
-      base.tint = colors[r.color % colors.length]; base.alpha = 0.3;
+      base.tint = r.team === this.youTeam ? 0x3d8bff : 0xff4b3d; base.alpha = 0.3;
       const body = new PIXI.Sprite(this.tex.body);
       body.anchor.set(0.5);
+      const bodyK = this.pxFit('body');
+      // ---- CORPS : teinte par ÉQUIPE (bleu oxydé vs rouille) ----
+      const teamTint = r.team === this.youTeam ? 0x3d8bff : 0xff4b3d;
       // ---- SKIN (boutique) ----
       let pattern = null;
       const skin = r.skin || { k: 'none' };
-      if (skin.k === 'prop') {
-        // CACHE-CACHE : skin « prop » unique — bots et joueurs indiscernables
-        body.texture = this.tex.prop_body || this.tex.body;
-        body.tint = 0xffffff;
-        body.scale.set(F ? F.scale : 1);
-      } else if (skin.k === 'custom' && skin.d && Array.isArray(skin.d.px)) {
+      if (skin.k === 'custom' && skin.d && Array.isArray(skin.d.px)) {
         body.texture = this.textureFromDrawing(skin);
         body.tint = 0xffffff;
-        body.scale.set(2.0 * (F ? F.scale : 1));   // dessin 24×24 → corps 48 px
+        body.scale.set(2.0 * bodyK);              // dessin 24×24 → corps 48 px
       } else {
-        body.tint = colors[r.color % colors.length];
-        body.scale.set(F ? F.scale : 1);
+        body.tint = teamTint;
+        body.scale.set(bodyK);
         if (skin.k === 'preset' && this.tex['pattern_' + skin.p]) {
           pattern = new PIXI.Sprite(this.tex['pattern_' + skin.p]);
           pattern.anchor.set(0.5);
-          pattern.scale.set((F ? F.scale : 1) * 0.52);
+          pattern.scale.set(bodyK * 0.52);
         }
       }
       const nose = new PIXI.Sprite(this.tex.nose);
       nose.anchor.set(0, 0.5);
-      // Arme : texture dédiée au fighter, sinon par TYPE d'attaque, sinon standard
-      const gunId = F ? (this.tex['gun_' + F.id] ? F.id
-        : (F.attack && this.tex['gun_' + F.attack.kind] ? F.attack.kind : 'ranger')) : 'ranger';
-      const gun = new PIXI.Sprite(this.tex['gun_' + gunId] || this.tex.gun_ranger);
+      nose.scale.set(this.pxFit('nose'));
+      // Arme : texture par TYPE d'attaque de la capacité
+      const C = capsById ? capsById.get(r.cap) : null;
+      const attackKind = C && C.attack ? C.attack.kind : 'single';
+      const gunId = this.tex['gun_' + attackKind] ? attackKind : 'single';
+      const gun = new PIXI.Sprite(this.tex['gun_' + gunId] || this.tex.gun_single);
       gun.anchor.set(0, 0.5);
+      const gunK = this.pxFit('gun_' + gunId);
+      gun.scale.set(gunK);
+      // ---- HALO DE CAPACITÉ : cercle au-dessus de la tête (couleur de la capacité) ----
+      const halo = new PIXI.Sprite(this.tex.halo);
+      halo.anchor.set(0.5); halo.position.set(0, -58); halo.scale.set(0.52);
+      halo.tint = r.capColor || 0x3adcd4; halo.alpha = 0.95;
       const flash = new PIXI.Sprite(this.tex.flash);
       flash.anchor.set(0.5); flash.alpha = 0; flash.tint = 0xffffff;
       const ready = new PIXI.Sprite(this.tex.ring);
       ready.anchor.set(0.5); ready.alpha = 0; ready.tint = 0xffd23e; ready.scale.set(0.7);
       const pois = new PIXI.Sprite(this.tex.poison);
       pois.anchor.set(0.5); pois.position.set(0, -54); pois.alpha = 0; pois.scale.set(0.8);
-      // Nom : couleur par équipe (moi = or, camarade = vert, ennemi = blanc,
-      // TDM : bleu / rouge par équipe)
+      // Nom : couleur par équipe (moi = or, camarade = vert, ennemi = blanc)
       let nameFill = 0xffffff;
       if (r.id === youId) nameFill = 0xffd23e;
-      else if (this.youTeam !== undefined && r.team === this.youTeam && this.teamMode) nameFill = 0x7dff9c;
+      else if (r.team === this.youTeam) nameFill = 0x7dff9c;
       const name = new PIXI.Text({
         text: r.uname + (r.id === youId ? ' (toi)' : ''),
         style: { fontFamily: 'Arial, sans-serif', fontSize: 16, fontWeight: 'bold',
           fill: nameFill, stroke: { color: 0x000000, width: 3 } }
       });
-      name.anchor.set(0.5); name.y = -42; name.resolution = 2;
+      name.anchor.set(0.5); name.y = -74; name.resolution = 2;
       const hp = new PIXI.Graphics();
       hp.y = -30;
-      c.addChild(shadow, base, body, ...(pattern ? [pattern] : []), gun, nose, flash, ready, pois, hp, name);
+      c.addChild(shadow, base, body, ...(pattern ? [pattern] : []), gun, nose, halo, flash, ready, pois, hp, name);
       this.layers.units.addChild(c);
-      this.unitViews.set(r.id, { container: c, body, gun, nose, flash, ready, pois, hp, name,
-        shadow, base, pattern, id: r.id, bot: r.bot, color: colors[r.color % colors.length],
-        fighter: F, team: r.team, emotes: r.emotes || [], baseScale: body.scale.x,
+      this.unitViews.set(r.id, { container: c, body, gun, nose, halo, flash, ready, pois, hp, name,
+        shadow, base, pattern, id: r.id, bot: r.bot,
+        team: r.team, emotes: r.emotes || [], baseScale: body.scale.x, gunScale: gunK,
         flashT: 0, x: -100, y: -100 });
     }
   }
@@ -268,7 +277,7 @@ export class Renderer {
     em.anchor.set(0.5);
     em.scale.set(40 / EMOTE_SPRITE_PX);
     c.addChild(bubble, em);
-    c.position.set(v.x, v.y - 66);
+    c.position.set(v.x, v.y - 88);
     c.alpha = 0;
     this.layers.fx.addChild(c);
     this.emoteBubbles.set(unitId, { c, t: 2.5, id: unitId });
@@ -278,11 +287,12 @@ export class Renderer {
   syncCubes(cbList) {
     if (cbList.length === this.cubeSprites.length) return;
     for (const s of this.cubeSprites) s.destroy();
+    const cubeK = this.pxFit('cube');
     this.cubeSprites = cbList.map(([x, y], i) => {
       const s = new PIXI.Sprite(this.tex.cube);
       s.anchor.set(0.5);
       s.position.set(x, y);
-      s.scale.set(1.0);
+      s.scale.set(1.0 * cubeK);
       s.phase = i * 0.7;
       this.layers.ground.addChild(s);
       return s;
@@ -302,25 +312,28 @@ export class Renderer {
     const cx = z[0] !== undefined ? z[0] : 1200, cy = z[1] !== undefined ? z[1] : 1200;
     if (this._zr === z[2] && this._zt === z[3] && this._zx === cx && this._zy === cy) return;
     this._zr = z[2]; this._zt = z[3]; this._zx = cx; this._zy = cy;
+    const C = this.tex.colors || {};
     this.zoneG.clear();
-    this.zoneG.circle(cx, cy, z[2]).stroke({ width: 6, color: 0xff5a3c, alpha: 0.95 });
-    this.zoneG.circle(cx, cy, z[2]).stroke({ width: 26, color: 0xff5a3c, alpha: 0.14 });
+    this.zoneG.circle(cx, cy, z[2]).stroke({ width: 6, color: C.zone ?? 0xff5a1e, alpha: 0.95 });
+    this.zoneG.circle(cx, cy, z[2]).stroke({ width: 26, color: C.zone ?? 0xff5a1e, alpha: 0.14 });
     if (z[3] === 1) {
-      this.zoneG.circle(cx, cy, Math.max(10, z[2] - 18)).stroke({ width: 3, color: 0xff8a6c, alpha: 0.5 });
+      this.zoneG.circle(cx, cy, Math.max(10, z[2] - 18)).stroke({ width: 3, color: C.zone_glow ?? 0xff8a5e, alpha: 0.5 });
     }
   }
 
-  // ---------- LOOT du duel (grenades + armes) ----------
+  // ---------- LOOT au sol (grenades + armes) ----------
   syncLoot(lwList) {
     if (this._lootV === lwList.map(l => l[0]).join(',')) return;
     this._lootV = lwList.map(l => l[0]).join(',');
     for (const s of this.lootSprites) s.destroy();
+    const LOOT_TEX = ['loot_smoke', 'loot_flash', 'loot_glue', 'loot_fire',
+      'loot_w_rapid', 'loot_w_heavy', 'loot_w_reach'];
     this.lootSprites = lwList.map(([id, x, y, kindIdx], i) => {
-      const texKey = ['loot_smoke', 'loot_flash', 'loot_glue', 'loot_fire',
-        'loot_w_rapid', 'loot_w_heavy', 'loot_w_reach'][kindIdx] || 'loot_smoke';
-      const s = new PIXI.Sprite(this.tex[texKey] || this.tex.cube);
+      const key = LOOT_TEX[kindIdx] || 'loot_smoke';
+      const s = new PIXI.Sprite(this.tex[key] || this.tex.cube);
       s.anchor.set(0.5);
       s.position.set(x, y);
+      s.scale.set(this.pxFit(key));
       s.phase = i * 0.9;
       this.layers.ground.addChild(s);
       return s;
@@ -344,7 +357,6 @@ export class Renderer {
       sg.circle(x, y, r * 0.62).fill({ color: 0x79828f, alpha: 0.30 * fade });
       sg.circle(x, y, r * 0.84).fill({ color: 0x5c6679, alpha: 0.30 * fade });
       sg.circle(x, y, r).fill({ color: 0x454d5c, alpha: 0.32 * fade });
-      // touffes internes
       for (let i = 0; i < 5; i++) {
         const a = i * 1.26 + this.t * 0.35;
         sg.circle(x + Math.cos(a) * r * 0.4, y + Math.sin(a) * r * 0.4, r * 0.38)
@@ -376,13 +388,13 @@ export class Renderer {
       const v = this.unitViews.get(st.id);
       if (!v) continue;
       v.container.visible = true;
-      // hauteur de saut (super TANK) : le corps s'élève, l'ombre reste au sol
+      // hauteur de saut (super COLOSSE) : le corps s'élève, l'ombre reste au sol
       const lift = (st.leapH || 0) * 80;
       v.x = st.x; v.y = st.y;
       v.container.position.set(st.x, st.y - lift);
       v.shadow.position.set(0, 18 + lift);
       v.shadow.scale.set(1.1 - (st.leapH || 0) * 0.45);
-      // À TERRE : accroupi — corps écrasé, arme baissée
+      // À TERRE : accroupi — corps écrasé, arme baissée, halo posé au sol
       const crouch = st.downed ? 0.62 : 1;
       v.body.scale.set(v.baseScale * crouch);
       v.gun.visible = !st.downed;
@@ -390,8 +402,10 @@ export class Renderer {
       v.nose.rotation = st.ang;
       v.nose.position.set(Math.cos(st.ang) * 14 * crouch, Math.sin(st.ang) * 14 * crouch);
       v.gun.position.set(Math.cos(st.ang) * 8, Math.sin(st.ang) * 8);
-      // CACHE-CACHE : chercheur transformé → pas de nom, pas de marqueur
-      v.name.visible = !(st.disg && st.id !== you);
+      // halo : pulsation légère, descend quand accroupi
+      v.halo.position.set(0, -58 * crouch);
+      v.halo.scale.set(0.5 + 0.03 * Math.sin(this.t * 3 + st.id));
+      v.halo.alpha = st.downed ? 0.35 : 0.95;
       // buisson : translucide (le serveur n'envoie QUE les unités visibles)
       let alpha = 1;
       if (st.bush) {
@@ -415,25 +429,10 @@ export class Renderer {
         v.pois.tint = st.burned ? 0xff7a3c : 0x8bff6a;
         v.pois.alpha = 0.75 + 0.25 * Math.sin(this.t * 8);
       } else v.pois.alpha = 0;
-      // ralenti : anneau cyan
-      if (st.downed) {
-        v.ready.tint = 0x3d8bff;
-        v.ready.alpha = 0.55 + 0.35 * Math.sin(this.t * 7);
-        v.ready.scale.set(0.85);
-      } else if (st.slowed) {
-        v.ready.tint = 0x3adcd4;
-        v.ready.alpha = 0.5 + 0.3 * Math.sin(this.t * 5);
-        v.ready.scale.set(0.78);
-      } else {
-        // super prête : anneau pulsant
-        v.ready.tint = 0xffd23e;
-        v.ready.alpha = st.chg >= 1 ? 0.5 + 0.4 * Math.sin(this.t * 6) : 0;
-        v.ready.scale.set(0.66 + 0.06 * Math.sin(this.t * 6));
-      }
       // barre de vie
       v.hp.clear();
       const wHp = Math.max(0, Math.min(1, st.hp / st.mhp));
-      const isAlly = this.teamMode && st.team !== undefined && st.team === this.youTeam && st.id !== you;
+      const isAlly = st.team !== undefined && st.team === this.youTeam && st.id !== you;
       v.hp.roundRect(-27, 0, 54, 7, 3).fill({ color: 0x10131a, alpha: 0.8 });
       v.hp.roundRect(-25, 1, 50 * wHp, 5, 2)
         .fill(isAlly ? 0x3d8bff : wHp > 0.5 ? 0x5ede6b : wHp > 0.25 ? 0xffd23e : 0xff5252);
@@ -461,7 +460,7 @@ export class Renderer {
       b.t -= dt;
       const v = this.unitViews.get(id);
       if (!v || b.t <= 0) { b.c.destroy(); this.emoteBubbles.delete(id); continue; }
-      b.c.position.set(v.container.x, v.container.y - (v.container.visible ? 66 : 0));
+      b.c.position.set(v.container.x, v.container.y - (v.container.visible ? 88 : 0));
       b.c.alpha = Math.min(1, b.c.alpha + dt * 6);
     }
     return mePos;
@@ -473,10 +472,11 @@ export class Renderer {
       let s = this.bulletSprites.get(b.id);
       if (!s) {
         const kind = b.kind | 0;
-        s = new PIXI.Sprite(kind === 1 ? this.tex.bullet_lob
-          : kind === 2 ? this.tex.bullet_rail
-          : kind === 3 ? this.tex.bullet_dart
-          : this.tex.bullet);
+        const key = kind === 1 ? 'bullet_lob'
+          : kind === 2 ? 'bullet_rail'
+          : kind === 3 ? 'bullet_dart'
+          : 'bullet';
+        s = new PIXI.Sprite(this.tex[key]);
         s.anchor.set(kind === 2 ? 0 : 0.5, 0.5);   // rail : s'étend vers l'avant
         s.grenKind = 0;
         this.layers.bullets.addChild(s);
@@ -485,13 +485,16 @@ export class Renderer {
       s.visible = true;
       s.position.set(b.x, b.y);
       s.rotation = b.ang;
-      s.scale.set((b.kind | 0) === 2 ? 1.15 : (b.kind | 0) === 1 ? 1.0 : 0.9);
+      const kind = b.kind | 0;
+      s.scale.set((kind === 2 ? 1.15 : kind === 1 ? 1.0 : 0.9) *
+        (kind === 1 ? this.pxFit('bullet_lob') : kind === 2 ? this.pxFit('bullet_rail')
+          : kind === 3 ? this.pxFit('bullet_dart') : this.pxFit('bullet')));
       // GRENADE loot : teinte par type (fumigène gris / flash jaune / glue cyan / feu orange)
       const g = b.g | 0;
       if (g && s.grenKind !== g) {
         s.grenKind = g;
         s.tint = g === 1 ? 0xaab2c0 : g === 2 ? 0xffd23e : g === 3 ? 0x3adcd4 : 0xff7a3c;
-        s.scale.set(0.85);
+        s.scale.set(0.85 * this.pxFit('bullet_lob'));
       }
     }
     // nettoyage des balles disparues
@@ -512,7 +515,7 @@ export class Renderer {
     this.aimG.clear();
     if (!show) return;
     const { shape = 'cone', spread = 0.2, range = 560, dist = 1, radius = 90 } = opts;
-    const color = opts.superMode ? 0xc46bff : 0xffd23e;
+    const color = opts.superMode ? 0xc46bff : 0xff7a1e;
     let far = Math.max(60, range * Math.min(1.06, Math.max(0.2, dist)));
     // Visée intuitive : la ligne s'arrête au premier mur (déjà calculé par la scène)
     if (opts.wallDist && (shape === 'line' || shape === 'cone')) {

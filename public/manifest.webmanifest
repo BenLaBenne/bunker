@@ -1,13 +1,13 @@
 {
-  "name": "OXIDE — Survival showdown",
+  "name": "OXIDE — 1v1 · 2v2 · 3v3 · 4v4 · Grenades Only",
   "short_name": "OXIDE",
-  "description": "OXIDE : showdown survival 2D façon BrawlStars — 7 modes, membres à perdre, grenades, zone de radium. PC et mobile.",
+  "description": "OXIDE : showdown 2D façon BrawlStars — modes 1v1, 2v2, 3v3, 4v4 et GRENADES ONLY, seconde vie, membres à perdre, capacités à débloquer. PC et mobile.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0e1015",
-  "theme_color": "#0e1015",
+  "background_color": "#12100d",
+  "theme_color": "#ff7a1e",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

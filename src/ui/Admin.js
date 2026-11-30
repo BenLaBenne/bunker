@@ -1,14 +1,17 @@
-// src/ui/Admin.js — Panneau ADMIN (visible uniquement pour is_admin = 1) :
+// src/ui/Admin.js — Panneau ADMIN (visible uniquement pour is_admin = 1) OXIDE v2 :
 //  · Onglet UTILISATEURS : liste, ban/unban, promotion/retrait admin, trophées ;
-//  · Onglet FIGHTERS : création / modification / suppression (toutes les stats)
-//    + EFFETS SPÉCIAUX (poison, brûlure, ralenti, étourdi) par attaque & super ;
+//  · Onglet CAPACITÉS : création / modification / suppression (TOUT est
+//    modifiable : PV, vitesse, attaque, super, effets spéciaux…) ;
 //  · Onglet CARTES : liste, publication, suppression + éditeur de map intégré
 //    (murs, buissons, caisses — SYMÉTRIE 4 voies, ANNULER, modèle Bunker) ;
+//  · Onglet TEXTURES : TOUTES les textures modifiables — teinte (color picker)
+//    et pixel art complet (éditeur) pour chaque texture du jeu ;
 //  · Onglet NEWS : publication d'annonces visibles par tous les joueurs.
-// Les modifications fighters/cartes s'appliquent aux prochaines parties
-// (roster + pool de cartes rechargés côté serveur à chaque mutation).
+// Les modifications capacités/cartes/textures s'appliquent aux prochaines
+// parties (roster + pool de cartes rechargés, textures poussées en direct).
 import { api } from '../api.js';
 import { sfx } from '../audio.js';
+import { PixelEditor, drawingPreview } from './PixelEditor.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,13 +40,15 @@ export class Admin {
       back: document.getElementById('btn-admin-back'),
       tabs: {
         users: document.getElementById('atab-users'),
-        fighters: document.getElementById('atab-fighters'),
+        caps: document.getElementById('atab-caps'),
         maps: document.getElementById('atab-maps'),
+        textures: document.getElementById('atab-textures'),
         news: document.getElementById('atab-news')
       },
       users: document.getElementById('admin-users'),
-      fighters: document.getElementById('admin-fighters'),
+      caps: document.getElementById('admin-caps'),
       maps: document.getElementById('admin-maps'),
+      textures: document.getElementById('admin-textures'),
       news: document.getElementById('admin-news')
     };
 
@@ -54,9 +59,12 @@ export class Admin {
 
     // Délégation de clics (rows + formulaires)
     this.el.users.addEventListener('click', (e) => this.usersClick(e));
-    this.el.fighters.addEventListener('click', (e) => this.fightersClick(e));
-    this.el.fighters.addEventListener('submit', (e) => { if (e.target.id === 'af-form') { e.preventDefault(); this.saveFighter(); } });
+    this.el.caps.addEventListener('click', (e) => this.capsClick(e));
+    this.el.caps.addEventListener('submit', (e) => { if (e.target.id === 'af-form') { e.preventDefault(); this.saveCapacity(); } });
     this.el.maps.addEventListener('click', (e) => this.mapsClick(e));
+    this.el.textures.addEventListener('click', (e) => this.texturesClick(e));
+    this.el.textures.addEventListener('input', (e) => this.texturesInput(e));
+    this.el.textures.addEventListener('change', (e) => this.texturesInput(e));
     this.el.news.addEventListener('click', (e) => this.newsClick(e));
 
     // ---- Éditeur de map (canvas 2D) ----
@@ -79,6 +87,7 @@ export class Admin {
 
   close() {
     this.stopEditor();
+    this.stopTexEditor();
     this.el.root.hidden = true;
     this.cb.onExit();
   }
@@ -87,12 +96,14 @@ export class Admin {
     this.tab = name;
     for (const [n, btn] of Object.entries(this.el.tabs)) btn.classList.toggle('active', n === name);
     this.el.users.hidden = name !== 'users';
-    this.el.fighters.hidden = name !== 'fighters';
+    this.el.caps.hidden = name !== 'caps';
     this.el.maps.hidden = name !== 'maps';
+    this.el.textures.hidden = name !== 'textures';
     this.el.news.hidden = name !== 'news';
     if (name === 'users') this.renderUsers();
-    if (name === 'fighters') { this.formOpen = null; this.renderFighters(); }
+    if (name === 'caps') { this.formOpen = null; this.renderCaps(); }
     if (name === 'maps') { this.stopEditor(); this.renderMaps(); }
+    if (name === 'textures') { this.stopTexEditor(); this.renderTextures(); }
     if (name === 'news') this.renderNews();
   }
 
@@ -146,62 +157,62 @@ export class Admin {
     } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
   }
 
-  // ================= FIGHTERS =================
-  async renderFighters() {
-    const box = this.el.fighters;
-    if (this.formOpen !== null && this.formOpen !== undefined) { this.renderFighterForm(); return; }
+  // ================= CAPACITÉS =================
+  async renderCaps() {
+    const box = this.el.caps;
+    if (this.formOpen !== null && this.formOpen !== undefined) { this.renderCapForm(); return; }
     box.innerHTML = '<div class="footnote">Chargement…</div>';
     try {
-      const { fighters } = await api.adminFighters();
-      this.fighters = fighters;
+      const { capacities } = await api.adminCapacities();
+      this.caps = capacities;
       box.innerHTML = `
-        <div class="admin-actions"><button class="mini-btn primary" data-act="new">+ NOUVEAU FIGHTER</button>
-        <span class="footnote">Appliqué aux prochaines parties.</span></div>
-        ${fighters.map(f => `
-        <div class="fighter-card unlocked" style="--fc:${esc(f.color || '#4aa3ff')}" data-id="${esc(f.id)}">
-          <div class="fc-head"><i class="fc-dot"></i><b>${esc(f.name)}</b>
-            <span class="fc-role">${esc(f.role || '')} · id: ${esc(f.id)}</span>
+        <div class="admin-actions"><button class="mini-btn primary" data-act="new">+ NOUVELLE CAPACITÉ</button>
+        <span class="footnote">Une capacité peut TOUT modifier — appliqué aux prochaines parties.</span></div>
+        ${capacities.map(c => `
+        <div class="fighter-card unlocked" style="--fc:${esc(c.color || '#3adcd4')}" data-id="${esc(c.id)}">
+          <div class="fc-head"><i class="fc-dot"></i><b>${esc(c.name)}</b>
+            <span class="fc-role">${esc(c.role || '')} · id: ${esc(c.id)}</span>
             <span class="grow"></span>
-            <button class="mini-btn" data-act="edit" data-id="${esc(f.id)}">Modifier</button>
-            <button class="mini-btn danger" data-act="del" data-id="${esc(f.id)}">Supprimer</button>
+            <button class="mini-btn" data-act="edit" data-id="${esc(c.id)}">Modifier</button>
+            <button class="mini-btn danger" data-act="del" data-id="${esc(c.id)}">Supprimer</button>
           </div>
           <div class="fc-stats">
-            <div><span>PV</span><b>${f.hp}</b></div>
-            <div><span>VITESSE</span><b>${f.speed}</b></div>
-            <div><span>MUNITIONS</span><b>${f.ammo}</b></div>
-            <div><span>ATTAQUE</span><b>${esc(f.attack?.kind || '?')} ${f.attack?.dmg || 0}</b></div>
-            <div><span>SUPER</span><b>${esc(f.super?.kind || '?')}</b></div>
-            <div><span>DÉBLOCAGE</span><b>${f.trophies} 🏆</b></div>
+            <div><span>PV</span><b>${c.hp}</b></div>
+            <div><span>VITESSE</span><b>${c.speed}</b></div>
+            <div><span>MUNITIONS</span><b>${c.ammo}</b></div>
+            <div><span>ATTAQUE</span><b>${esc(c.attack?.kind || '?')} ${c.attack?.dmg || 0}</b></div>
+            <div><span>SUPER</span><b>${esc(c.super?.kind || '?')}</b></div>
+            <div><span>DÉBLOCAGE</span><b>${c.trophies} 🏆</b></div>
           </div>
         </div>`).join('')}`;
     } catch (e) { this.err(box, e); }
   }
 
-  async fightersClick(e) {
+  async capsClick(e) {
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
     const act = btn.dataset.act;
     if (act === 'new') {
-      this.formOpen = { id: '', name: 'NOUVEAU', role: 'Personnalisé', trophies: 0, color: '#ff6ea0',
+      this.formOpen = { id: '', name: 'NOUVELLE', role: 'Personnalisée', trophies: 0, color: '#ff7a1e',
         hp: 3400, speed: 220, ammo: 3, reload: 1.5, scale: 1, descr: '',
         attack: { kind: 'single', name: 'Attaque', dmg: 520, pellets: 1, spread: 0.05, speed: 860, range: 620, cd: 0.45, r: 12, radius: 95, arc: 1.3 },
         super: { kind: 'barrage', name: 'SUPER', dmg: 500, pellets: 7, spread: 0.18, speed: 950, range: 660, r: 12, dist: 420, radius: 160, charge: 6000, descr: '' } };
-      this.renderFighterForm();
+      this.renderCapForm();
     } else if (act === 'edit') {
-      const f = (this.fighters || []).find(x => x.id === btn.dataset.id);
-      if (!f) return;
-      this.formOpen = { ...f, descr: f.descr || f.desc || '', attack: { ...f.attack }, super: { ...f.super } };
-      this.renderFighterForm();
+      const c = (this.caps || []).find(x => x.id === btn.dataset.id);
+      if (!c) return;
+      this.formOpen = { ...c, descr: c.descr || c.desc || '', attack: { ...c.attack }, super: { ...c.super } };
+      this.renderCapForm();
     } else if (act === 'del') {
-      if (!confirm(`Supprimer le fighter « ${btn.dataset.id} » ? Les joueurs qui l'avaient choisi repasseront au premier fighter.`)) return;
+      if (!confirm(`Supprimer la capacité « ${btn.dataset.id} » ? Les joueurs qui l'avaient choisie repasseront à la première capacité.`)) return;
       try {
-        await api.adminDeleteFighter(btn.dataset.id);
-        this.cb.toast('Fighter supprimé');
-        this.renderFighters();
+        await api.adminDeleteCapacity(btn.dataset.id);
+        this.cb.toast('Capacité supprimée');
+        this.renderCaps();
       } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
     } else if (act === 'cancel') {
       this.formOpen = null;
-      this.renderFighters();
+      this.renderCaps();
     }
   }
 
@@ -241,13 +252,13 @@ export class Admin {
     return eff;
   }
 
-  renderFighterForm() {
+  renderCapForm() {
     const f = this.formOpen;
-    const box = this.el.fighters;
+    const box = this.el.caps;
     const A = f.attack, S = f.super;
     box.innerHTML = `
       <form id="af-form" class="card admin-form">
-        <h2>${f.id ? 'MODIFIER : ' + esc(f.name) : 'NOUVEAU FIGHTER'}</h2>
+        <h2>${f.id ? 'MODIFIER : ' + esc(f.name) : 'NOUVELLE CAPACITÉ'}</h2>
         <div class="fgrid">
           ${f.id
             ? `<label class="frow"><span>ID (fixe)</span><input id="af-id" type="text" value="${esc(f.id)}" readonly></label>`
@@ -255,7 +266,7 @@ export class Admin {
           ${this.field('Nom', 'af-name', f.name, 'text')}
           ${this.field('Rôle', 'af-role', f.role, 'text')}
           ${this.field('Trophées requis', 'af-trophies', f.trophies)}
-          <label class="frow"><span>Couleur</span><input id="af-color" type="color" value="${esc(f.color || '#4aa3ff')}"></label>
+          <label class="frow"><span>Couleur du cercle</span><input id="af-color" type="color" value="${esc(f.color || '#3adcd4')}"></label>
           ${this.field('PV', 'af-hp', f.hp)}
           ${this.field('Vitesse', 'af-speed', f.speed)}
           ${this.field('Munitions', 'af-ammo', f.ammo)}
@@ -303,7 +314,7 @@ export class Admin {
           <button type="button" class="mini-btn" data-act="cancel">ANNULER</button>
         </div>
       </form>`;
-    // Nouveau fighter : l'ID se génère automatiquement depuis le nom (modifiable).
+    // Nouvelle capacité : l'ID se génère automatiquement depuis le nom (modifiable).
     if (!f.id) {
       const nameEl = box.querySelector('#af-name'), idEl = box.querySelector('#af-id');
       if (nameEl && idEl) {
@@ -322,7 +333,7 @@ export class Admin {
     return Number.isFinite(n) ? n : dflt;
   }
 
-  async saveFighter() {
+  async saveCapacity() {
     const f = {
       id: String(document.getElementById('af-id').value || '').trim(),
       name: document.getElementById('af-name').value,
@@ -372,19 +383,19 @@ export class Admin {
       this.cb.toast('ID invalide : 2 à 16 caractères (lettres, chiffres, _)');
       return;
     }
-    if (!String(f.name).trim()) { this.cb.toast('Nom du fighter requis'); return; }
+    if (!String(f.name).trim()) { this.cb.toast('Nom de la capacité requis'); return; }
     const MSG = {
       BAD_ID: 'ID invalide : 2 à 16 caractères (lettres, chiffres, _)',
-      BAD_NAME: 'Nom du fighter requis',
+      BAD_NAME: 'Nom de la capacité requis',
       BAD_ATTACK: 'Attaque invalide — vérifie son type',
       BAD_SUPER: 'Super invalide — vérifie son type',
-      BAD_FIGHTER: 'Fighter incomplet — vérifie les champs'
+      BAD_CAPACITY: 'Capacité incomplète — vérifie les champs'
     };
     try {
-      await api.adminSaveFighter(f);
-      this.cb.toast('Fighter enregistré — actif à la prochaine partie');
+      await api.adminSaveCapacity(f);
+      this.cb.toast('Capacité enregistrée — active à la prochaine partie');
       this.formOpen = null;
-      this.renderFighters();
+      this.renderCaps();
     } catch (er) { this.cb.toast('Erreur : ' + (MSG[er.code] || er.code || er.message || 'SERVER_ERROR')); }
   }
 
@@ -440,6 +451,143 @@ export class Admin {
     } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
   }
 
+  // ================= TEXTURES (TOUTES modifiables) =================
+  async renderTextures() {
+    const box = this.el.textures;
+    box.innerHTML = '<div class="footnote">Chargement…</div>';
+    try {
+      const { textures, defs } = await api.adminTextures();
+      this.texDefs = defs || [];
+      this.texOverrides = {};
+      for (const t of textures) {
+        if (t && t.key && t.data) this.texOverrides[t.key] = t.data;
+      }
+      box.innerHTML = `
+        <div class="admin-actions">
+          <span class="footnote">TOUTES les textures : choisis une TEINTE (toutes) et/ou
+          redessine au PIXEL (grilles marquées). Appliqué aux nouveaux clients en direct.</span>
+          <button class="mini-btn danger" data-act="resetall">TOUT RÉINITIALISER</button>
+        </div>
+        ${this.renderTexGroups()}`;
+    } catch (e) { this.err(box, e); }
+  }
+
+  renderTexGroups() {
+    const groups = new Map();
+    for (const d of this.texDefs) {
+      if (!groups.has(d.cat)) groups.set(d.cat, []);
+      groups.get(d.cat).push(d);
+    }
+    let html = '';
+    for (const [cat, defs] of groups) {
+      html += `<h3>${esc(cat)}</h3><div class="tex-grid">`;
+      for (const d of defs) {
+        const o = this.texOverrides[d.key] || {};
+        const tint = o.tint || '#ffffff';
+        html += `
+        <div class="tex-item" data-key="${esc(d.key)}">
+          <b>${esc(d.label)}</b>
+          <span class="tex-key">${esc(d.key)}${d.px ? ' · pixel' : ''}</span>
+          <div class="tex-preview">${this.texPreview(d, o)}</div>
+          <label class="tex-tint" title="Teinte">🎨
+            <input type="color" data-tintkey="${esc(d.key)}" value="${esc(tint)}"></label>
+          <div class="tex-actions">
+            ${d.px ? `<button class="mini-btn" data-act="pixel" data-key="${esc(d.key)}">PIXEL</button>` : ''}
+            <button class="mini-btn warn" data-act="savetex" data-key="${esc(d.key)}">APPLIQUER</button>
+            <button class="mini-btn danger" data-act="resettex" data-key="${esc(d.key)}">RESET</button>
+          </div>
+        </div>`;
+      }
+      html += '</div>';
+    }
+    return html;
+  }
+
+  /** Aperçu : pixel art override si présent, sinon pastille de teinte. */
+  texPreview(def, o) {
+    if (o && Array.isArray(o.px)) return drawingPreview(o, 56);
+    const tint = (o && o.tint) || '#ffffff';
+    return `<span class="tex-swatch" style="background:${tint}"></span>`;
+  }
+
+  texturesInput(e) {
+    // Le color picker met à jour l'override local en direct (pas encore sauvé)
+    const t = e.target.closest('[data-tintkey]');
+    if (!t) return;
+    const key = t.dataset.tintkey;
+    const o = this.texOverrides[key] || {};
+    o.tint = t.value;
+    this.texOverrides[key] = o;
+    const item = t.closest('.tex-item');
+    if (item) item.querySelector('.tex-preview').innerHTML = this.texPreview(
+      this.texDefs.find(d => d.key === key) || {}, o);
+  }
+
+  async texturesClick(e) {
+    if (this.texEd && this.texEd.root.contains(e.target)) return;   // géré par l'éditeur
+    const actEl = e.target.closest('[data-act]');
+    if (!actEl) return;
+    const act = actEl.dataset.act;
+    try {
+      if (act === 'pixel') {
+        const key = actEl.dataset.key;
+        const def = this.texDefs.find(d => d.key === key);
+        if (!def || !def.px) return;
+        this.startTexEditor(def);
+      } else if (act === 'savetex') {
+        const key = actEl.dataset.key;
+        const o = this.texOverrides[key] || {};
+        const payload = {};
+        if (o.tint) payload.tint = o.tint;
+        if (o.px) { payload.px = o.px; payload.pal = o.pal; }
+        if (!Object.keys(payload).length) { this.cb.toast('Rien à appliquer — choisis une teinte'); return; }
+        await api.adminSaveTexture(key, payload);
+        this.cb.toast(`Texture « ${key} » appliquée`);
+        this.renderTextures();
+      } else if (act === 'resettex') {
+        const key = actEl.dataset.key;
+        await api.adminResetTexture(key);
+        delete this.texOverrides[key];
+        this.cb.toast(`Texture « ${key} » réinitialisée`);
+        this.renderTextures();
+      } else if (act === 'resetall') {
+        if (!confirm('Réinitialiser TOUTES les textures ?')) return;
+        for (const key of Object.keys(this.texOverrides)) {
+          await api.adminResetTexture(key);
+        }
+        this.texOverrides = {};
+        this.cb.toast('Toutes les textures réinitialisées');
+        this.renderTextures();
+      }
+    } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
+  }
+
+  startTexEditor(def) {
+    this.stopTexEditor();
+    const cur = this.texOverrides[def.key] || {};
+    this.texEd = new PixelEditor({
+      w: def.px.w, h: def.px.h,
+      title: 'TEXTE : ' + def.label,
+      mount: this.el.textures,
+      onSave: async (d) => {
+        try {
+          const payload = { px: d.px, pal: d.pal };
+          if (cur.tint) payload.tint = cur.tint;
+          await api.adminSaveTexture(def.key, payload);
+          this.texOverrides[def.key] = { ...(this.texOverrides[def.key] || {}), px: d.px, pal: d.pal, w: def.px.w, h: def.px.h };
+          this.cb.toast(`Texture « ${def.key} » redessinée`);
+          this.stopTexEditor();
+          this.renderTextures();
+        } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
+      },
+      onCancel: () => { this.texEd = null; }
+    });
+  }
+
+  stopTexEditor() {
+    if (this.texEd) { this.texEd.close(); this.texEd = null; }
+  }
+
   // ================= CARTES =================
   async renderMaps() {
     const box = this.el.maps;
@@ -448,7 +596,7 @@ export class Admin {
       const { maps } = await api.adminMaps();
       box.innerHTML = `
         <div class="admin-actions"><button class="mini-btn primary" data-act="newmap">+ NOUVELLE CARTE</button>
-        <span class="footnote">Les cartes publiées entrent dans la rotation des parties.</span></div>
+        <span class="footnote">Les cartes publiées entrent dans la rotation des parties (1v1 garde le Colisée).</span></div>
         ${maps.map(m => `
         <div class="admin-row" data-id="${m.id}">
           <b class="uname">${esc(m.name)}</b>
@@ -636,7 +784,7 @@ export class Admin {
     const ctx = cv.getContext('2d');
     const k = cv.width / WORLD;
     const d = this.editing.data;
-    ctx.fillStyle = '#22252c';
+    ctx.fillStyle = '#221d18';
     ctx.fillRect(0, 0, cv.width, cv.height);
     ctx.strokeStyle = 'rgba(255,255,255,0.06)';
     ctx.lineWidth = 1;
@@ -644,15 +792,15 @@ export class Admin {
       ctx.beginPath(); ctx.moveTo(i * k, 0); ctx.lineTo(i * k, cv.height); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, i * k); ctx.lineTo(cv.width, i * k); ctx.stroke();
     }
-    ctx.fillStyle = '#245234';
+    ctx.fillStyle = '#2e6b52';
     for (const [x, y, w, h] of d.bushes) ctx.fillRect(x * k, y * k, w * k, h * k);
-    ctx.fillStyle = '#454d5c';
-    ctx.strokeStyle = '#5c6679';
+    ctx.fillStyle = '#46403a';
+    ctx.strokeStyle = '#b56a28';
     for (const [x, y, w, h] of d.walls) {
       ctx.fillRect(x * k, y * k, Math.max(2, w * k), Math.max(2, h * k));
       ctx.strokeRect(x * k, y * k, Math.max(2, w * k), Math.max(2, h * k));
     }
-    ctx.fillStyle = '#ff9d2e';
+    ctx.fillStyle = '#ff7a1e';
     for (const c of d.crates) ctx.fillRect(c.x * k - 4, c.y * k - 4, 8, 8);
     // aperçu des spawns (cercle automatique autour du centre)
     ctx.fillStyle = '#3adcd4';

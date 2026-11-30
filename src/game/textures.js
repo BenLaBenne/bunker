@@ -1,8 +1,10 @@
-// src/game/textures.js — Textures procédurales (une seule génération au boot).
-// Style : bunker industriel sombre, néon chaud pour le gameplay lisible.
-// Armes et projectiles par fighter : chaque fighter est visuellement distinct.
-// + BOUTIQUE : motifs de skins presets, emotes (pixel art), tags au sol,
-//   et génération de textures depuis les DESSINS personnalisés (éditeur pixel).
+// src/game/textures.js — Textures procédurales OXIDE (une seule génération au boot).
+// DIRECTION ARTISTIQUE OXIDE : acier sombre + ROUILLE vive (orange oxydé) +
+// patine vert-de-gris — dès qu'on la voit, on sait que c'est OXIDE.
+// Armes et projectiles par capacité ; + BOUTIQUE : motifs de skins presets,
+// emotes (pixel art), tags au sol, dessins personnalisés (éditeur pixel).
+// + TEXTURES ADMIN : overrides appliqués après génération — teinte (toutes) et
+//   pixel art (grille définie par texture).
 
 const EMOTE_SIZE = 48;
 const TAG_SIZE = 96;
@@ -23,11 +25,77 @@ export function pixelsToTexture(d) {
   return PIXI.Texture.from(c);
 }
 
-export function makeTextures(app) {
+/** Taille « monde » (px logiques) des textures redessinables au pixel. */
+export const PX_LOGICAL = {
+  body: [68, 68], nose: [24, 20],
+  gun_single: [36, 12], gun_shotgun: [34, 20], gun_lob: [30, 18],
+  gun_melee: [16, 40], gun_darts: [24, 14],
+  bullet: [48, 48], bullet_lob: [48, 48], bullet_rail: [88, 40], bullet_dart: [32, 32],
+  crate: [56, 56], cube: [40, 40],
+  loot_smoke: [48, 48], loot_flash: [48, 48], loot_glue: [48, 48], loot_fire: [48, 48],
+  loot_w_rapid: [48, 48], loot_w_heavy: [48, 48], loot_w_reach: [48, 48]
+};
+
+/** Couleurs « monde » par défaut (Direction Artistique OXIDE). */
+export const OX_COLORS = {
+  floor: 0x1a1c22, floor_line: 0x33363f, floor_stain: 0x241a12,
+  wall: 0x46403a, wall_edge: 0xb56a28, wall_shade: 0x2a2622,
+  bush: 0x1f4a3d, bush_leaf: 0x2e6b52, bush_dark: 0x0d2019,
+  zone: 0xff5a1e, zone_glow: 0xff8a5e,
+  crate_tint: 0xffffff
+};
+
+const hexInt = (h) => parseInt(String(h).replace('#', ''), 16);
+
+/** Génère une texture pixel (grille w×h) mise à l'échelle ×4 pour rester nette. */
+function gridTexture(d) {
+  const S = 4;
+  const c = document.createElement('canvas');
+  c.width = d.w * S; c.height = d.h * S;
+  const ctx = c.getContext('2d');
+  for (let y = 0; y < d.h; y++) {
+    for (let x = 0; x < d.w; x++) {
+      const v = d.px[y * d.w + x] | 0;
+      if (!v) continue;
+      ctx.fillStyle = d.pal[v - 1] || '#ffffff';
+      ctx.fillRect(x * S, y * S, S, S);
+    }
+  }
+  return PIXI.Texture.from(c);
+}
+
+/** Applique les overrides admin (teintes + pixel art) aux textures générées.
+ *  T.sizes / T.pxGrid renseignent le renderer pour remettre à l'échelle. */
+function applyOverrides(T, overrides) {
+  T.tints = {};
+  T.pxGrid = {};
+  if (!overrides || typeof overrides !== 'object') return;
+  for (const [key, o] of Object.entries(overrides)) {
+    if (!o || typeof o !== 'object') continue;
+    if (o.tint && /^#[0-9a-fA-F]{6}$/.test(o.tint)) {
+      const v = hexInt(o.tint);
+      T.tints[key] = v;
+      // Teinte directe des sprites simples (art procédural monochrome-ish)
+      if (T[key] && (key === 'crate' || key === 'cube' || key === 'ring')) {
+        T[key] = T[key];                    // la teinte est appliquée par le renderer
+      }
+    }
+    if (Array.isArray(o.px) && Array.isArray(o.pal) && o.w && o.h && PX_LOGICAL[key]) {
+      try {
+        const tex = gridTexture({ w: o.w, h: o.h, pal: o.pal, px: o.px });
+        T[key] = tex;
+        const [lw, lh] = PX_LOGICAL[key];
+        T.pxGrid[key] = { w: o.w, h: o.h, lw, lh };
+      } catch (e) { console.warn('[textures] override pixel illisible :', key); }
+    }
+  }
+}
+
+export function makeTextures(app, overrides = null) {
   const gen = (g, res = 2) => app.renderer.generateTexture({ target: g, resolution: res });
   const T = {};
 
-  // Corps de personnage : cercle blanc à liseré (teinté par couleur du joueur)
+  // Corps de personnage : cercle blanc à liseré (teinté par couleur d'équipe)
   {
     const g = new PIXI.Graphics();
     g.circle(34, 34, 27).fill({ color: 0xffffff, alpha: 0.14 });
@@ -42,58 +110,15 @@ export function makeTextures(app) {
     g.moveTo(0, -9).lineTo(20, 0).lineTo(0, 9).closePath().fill(0x0e1116);
     T.nose = gen(g);
   }
-  // ---- Armes par fighter (ancrées à gauche, rotation = direction) ----
-  // ranger : carabine standard
+  // HALO de capacité : cercle au-dessus de la tête (teinté par la couleur de la capacité)
   {
     const g = new PIXI.Graphics();
-    g.roundRect(0, -5, 34, 10, 4).fill(0x1b202a);
-    g.roundRect(0, -5, 34, 10, 4).stroke({ width: 2, color: 0x465062 });
-    T.gun_ranger = gen(g);
-  }
-  // brute : double canon large
-  {
-    const g = new PIXI.Graphics();
-    g.roundRect(0, -9, 30, 7, 3).fill(0x2a2320);
-    g.roundRect(0, 2, 30, 7, 3).fill(0x2a2320);
-    g.roundRect(0, -9, 30, 18, 4).stroke({ width: 2, color: 0x6b5344 });
-    g.roundRect(26, -9, 6, 18, 2).fill(0xff9d2e);
-    T.gun_brute = gen(g);
-  }
-  // sniper : long canon fin + lunette
-  {
-    const g = new PIXI.Graphics();
-    g.roundRect(0, -3.5, 50, 7, 3).fill(0x14202a);
-    g.roundRect(0, -3.5, 50, 7, 3).stroke({ width: 2, color: 0x2f5566 });
-    g.roundRect(18, -8, 12, 5, 2).fill(0x3adcd4);
-    T.gun_sniper = gen(g);
-  }
-  // grenadier : lance-grenades (tube court épais)
-  {
-    const g = new PIXI.Graphics();
-    g.roundRect(0, -7, 26, 14, 7).fill(0x1d2b1d);
-    g.roundRect(0, -7, 26, 14, 7).stroke({ width: 2, color: 0x3d6640 });
-    g.circle(26, 0, 8).fill(0x5ede6b);
-    g.circle(26, 0, 4).fill(0x1d2b1d);
-    T.gun_grenadier = gen(g);
-  }
-  // tank : poings doubles
-  {
-    const g = new PIXI.Graphics();
-    g.circle(6, -10, 9).fill(0x8a5a2b);
-    g.circle(6, 10, 9).fill(0x8a5a2b);
-    g.circle(6, -10, 9).stroke({ width: 2, color: 0xff9d2e });
-    g.circle(6, 10, 9).stroke({ width: 2, color: 0xff9d2e });
-    T.gun_tank = gen(g);
-  }
-  // viper : double dague
-  {
-    const g = new PIXI.Graphics();
-    g.moveTo(0, -6).lineTo(22, -4).lineTo(0, -1).closePath().fill(0xc46bff);
-    g.moveTo(0, 1).lineTo(22, 4).lineTo(0, 6).closePath().fill(0xc46bff);
-    T.gun_viper = gen(g);
+    g.circle(32, 32, 26).stroke({ width: 6, color: 0xffffff, alpha: 0.95 });
+    g.circle(32, 32, 15).fill({ color: 0xffffff, alpha: 0.85 });
+    T.halo = gen(g);
   }
 
-  // ---- Armes GÉNÉRIQUES par TYPE d'attaque (fighters créés via l'admin) ----
+  // ---- Armes par TYPE d'attaque (toutes les capacités) ----
   {
     const g = new PIXI.Graphics();
     g.roundRect(0, -5, 34, 10, 4).fill(0x1b202a);
@@ -131,11 +156,11 @@ export function makeTextures(app) {
     T.gun_darts = gen(g);
   }
 
-  // Balle standard : cœur chaud + halo
+  // Balle standard : cœur chaud rouille + halo
   {
     const g = new PIXI.Graphics();
-    g.circle(24, 24, 20).fill({ color: 0xff9d2e, alpha: 0.22 });
-    g.circle(24, 24, 12).fill({ color: 0xffb75e, alpha: 0.6 });
+    g.circle(24, 24, 20).fill({ color: 0xff7a1e, alpha: 0.22 });
+    g.circle(24, 24, 12).fill({ color: 0xffa75e, alpha: 0.6 });
     g.circle(24, 24, 6.5).fill(0xffe9c4);
     T.bullet = gen(g);
   }
@@ -147,7 +172,7 @@ export function makeTextures(app) {
     g.circle(21, 21, 5).fill(0xd9ffe2);
     T.bullet_lob = gen(g);
   }
-  // Rail du sniper : capsule cyan allongée
+  // Rail : capsule cyan allongée
   {
     const g = new PIXI.Graphics();
     g.roundRect(0, 14, 88, 20, 10).fill({ color: 0x3adcd4, alpha: 0.28 });
@@ -161,24 +186,24 @@ export function makeTextures(app) {
     g.moveTo(4, 16).lineTo(22, 10).lineTo(28, 16).lineTo(22, 22).closePath().fill(0xd9a9ff);
     T.bullet_dart = gen(g);
   }
-  // Caisse métallique
+  // Caisse métallique rouillée (barre de risque OXIDE)
   {
     const g = new PIXI.Graphics();
     g.roundRect(3, 3, 50, 50, 6).fill({ color: 0x000000, alpha: 0.4 });
-    g.roundRect(0, 0, 50, 50, 6).fill(0x4a5262);
-    g.roundRect(4, 4, 42, 42, 4).fill(0x39404e);
-    g.roundRect(4, 4, 42, 42, 4).stroke({ width: 3, color: 0x586278 });
-    g.moveTo(4, 4).lineTo(46, 46).stroke({ width: 6, color: 0xff9d2e, alpha: 0.25 });
-    g.moveTo(46, 4).lineTo(4, 46).stroke({ width: 6, color: 0xff9d2e, alpha: 0.25 });
+    g.roundRect(0, 0, 50, 50, 6).fill(0x5a4636);
+    g.roundRect(4, 4, 42, 42, 4).fill(0x453527);
+    g.roundRect(4, 4, 42, 42, 4).stroke({ width: 3, color: 0x8a6a44 });
+    g.moveTo(4, 4).lineTo(46, 46).stroke({ width: 6, color: 0xff7a1e, alpha: 0.4 });
+    g.moveTo(46, 4).lineTo(4, 46).stroke({ width: 6, color: 0xff7a1e, alpha: 0.4 });
     T.crate = gen(g);
   }
-  // Cube de puissance : diamant vert néon
+  // Cube de puissance : diamant vert patine
   {
     const g = new PIXI.Graphics();
-    g.circle(20, 20, 18).fill({ color: 0x5ede6b, alpha: 0.2 });
-    g.moveTo(20, 4).lineTo(34, 20).lineTo(20, 36).lineTo(6, 20).closePath().fill(0x38c94f);
+    g.circle(20, 20, 18).fill({ color: 0x3adcd4, alpha: 0.2 });
+    g.moveTo(20, 4).lineTo(34, 20).lineTo(20, 36).lineTo(6, 20).closePath().fill(0x2bc48d);
     g.moveTo(20, 4).lineTo(34, 20).lineTo(20, 36).lineTo(6, 20).closePath()
-      .stroke({ width: 3, color: 0xb9ffcf });
+      .stroke({ width: 3, color: 0xb9ffe8 });
     g.moveTo(20, 10).lineTo(28, 20).lineTo(20, 30).closePath().fill({ color: 0xd9ffe2, alpha: 0.8 });
     T.cube = gen(g);
   }
@@ -232,6 +257,47 @@ export function makeTextures(app) {
     draw(ctx);
     return PIXI.Texture.from(c);
   };
+  // Rouille : taches d'oxyde orange sur acier sombre (signature OXIDE)
+  T.pattern_rouille = patternTex((ctx) => {
+    ctx.fillStyle = '#4a3524';
+    for (const [x, y, r] of [[30, 26, 20], [64, 34, 17], [34, 62, 15], [66, 62, 13], [16, 46, 11]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#b35a1e';
+    for (const [x, y, r] of [[46, 44, 13], [22, 70, 9], [74, 16, 9], [58, 74, 8]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#ff7a1e';
+    for (const [x, y, r] of [[48, 40, 6], [26, 30, 5], [70, 60, 5]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+  });
+  // Patine : vert-de-gris oxydé
+  T.pattern_patine = patternTex((ctx) => {
+    ctx.fillStyle = '#1f4a3d';
+    for (const [x, y, r] of [[32, 28, 19], [66, 36, 16], [36, 62, 14], [64, 64, 12]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#2e6b52';
+    for (const [x, y, r] of [[46, 44, 12], [24, 68, 9], [72, 18, 9]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#3adcd4';
+    for (const [x, y, r] of [[44, 42, 5], [28, 30, 4], [68, 58, 4]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+  });
+  // Carbone : fibres sombres + liseré rouille
+  T.pattern_carbon = patternTex((ctx) => {
+    ctx.fillStyle = '#15171c';
+    ctx.fillRect(0, 0, 96, 96);
+    ctx.strokeStyle = '#242830'; ctx.lineWidth = 4;
+    for (let i = -2; i < 8; i++) {
+      ctx.beginPath(); ctx.moveTo(-10, i * 16); ctx.lineTo(106, i * 16 - 24); ctx.stroke();
+    }
+    ctx.strokeStyle = '#ff7a1e'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(48, 48, 34, 0, 7); ctx.stroke();
+  });
   T.pattern_camo = patternTex((ctx) => {
     ctx.fillStyle = '#2c3a24';
     for (const [x, y, r] of [[30, 26, 18], [66, 34, 16], [34, 62, 14], [64, 62, 12], [16, 46, 10]]) {
@@ -300,25 +366,22 @@ export function makeTextures(app) {
     draw(g);
     T['emote_' + id] = gen(g);
   };
-  // Pouce levé
   E('thumb', (g) => {
-    g.roundRect(10, 24, 20, 16, 4).fill(0xffcf7a);           // poing
-    g.roundRect(16, 8, 9, 18, 4).fill(0xffcf7a);             // pouce
+    g.roundRect(10, 24, 20, 16, 4).fill(0xffcf7a);
+    g.roundRect(16, 8, 9, 18, 4).fill(0xffcf7a);
     g.roundRect(10, 24, 20, 16, 4).stroke({ width: 2, color: 0x8a5a2b });
     g.roundRect(16, 8, 9, 18, 4).stroke({ width: 2, color: 0x8a5a2b });
-    g.roundRect(26, 26, 14, 12, 3).fill(0x2a2f38);           // manche
+    g.roundRect(26, 26, 14, 12, 3).fill(0x2a2f38);
   });
-  // Mort de rire
   E('laugh', (g) => {
     g.circle(24, 24, 18).fill(0xffd23e);
     g.circle(24, 24, 18).stroke({ width: 2.5, color: 0x8a6a00 });
     g.moveTo(14, 17).lineTo(20, 21).stroke({ width: 3, color: 0x5a4200 });
     g.moveTo(34, 17).lineTo(28, 21).stroke({ width: 3, color: 0x5a4200 });
     g.ellipse(24, 31, 8, 6).fill(0x5a4200);
-    g.circle(10, 28, 3.5).fill({ color: 0x3adcd4, alpha: 0.95 });   // larmes de rire
+    g.circle(10, 28, 3.5).fill({ color: 0x3adcd4, alpha: 0.95 });
     g.circle(38, 28, 3.5).fill({ color: 0x3adcd4, alpha: 0.95 });
   });
-  // GG
   E('gg', (g) => {
     g.circle(24, 24, 19).fill(0x151a22);
     g.circle(24, 24, 19).stroke({ width: 3, color: 0x5ede6b });
@@ -326,7 +389,6 @@ export function makeTextures(app) {
       fontWeight: '900', fill: 0x5ede6b } });
     t.anchor.set(0.5); t.position.set(24, 24); g.addChild(t);
   });
-  // En colère
   E('angry', (g) => {
     g.circle(24, 24, 18).fill(0xff5252);
     g.circle(24, 24, 18).stroke({ width: 2.5, color: 0x7a1414 });
@@ -336,7 +398,6 @@ export function makeTextures(app) {
     g.circle(30, 24, 3).fill(0x3a0000);
     g.moveTo(16, 35).lineTo(24, 31).lineTo(32, 35).stroke({ width: 3, color: 0x3a0000 });
   });
-  // Pleure
   E('cry', (g) => {
     g.circle(24, 24, 18).fill(0x4aa3ff);
     g.circle(24, 24, 18).stroke({ width: 2.5, color: 0x1a4a7a });
@@ -346,18 +407,16 @@ export function makeTextures(app) {
     g.moveTo(30, 28).lineTo(30, 38).stroke({ width: 3.5, color: 0x9df2ec });
     g.moveTo(17, 34).lineTo(31, 34).stroke({ width: 2.5, color: 0x0e2233 });
   });
-  // Cœur
   E('heart', (g) => {
     g.circle(17, 18, 9).fill(0xff5a7a);
     g.circle(31, 18, 9).fill(0xff5a7a);
     g.moveTo(9, 21).lineTo(24, 40).lineTo(39, 21).closePath().fill(0xff5a7a);
     g.circle(20, 16, 3).fill({ color: 0xffffff, alpha: 0.75 });
   });
-  // Somnole
   E('zzz', (g) => {
     g.circle(24, 24, 18).fill(0x39404d);
     g.circle(24, 24, 18).stroke({ width: 2.5, color: 0x5c6679 });
-    g.moveTo(14, 22).lineTo(20, 22).stroke({ width: 3, color: 0x0e1116 });   // yeux fermés
+    g.moveTo(14, 22).lineTo(20, 22).stroke({ width: 3, color: 0x0e1116 });
     g.moveTo(28, 22).lineTo(34, 22).stroke({ width: 3, color: 0x0e1116 });
     g.ellipse(24, 32, 5, 4).fill(0x0e1116);
     const z = new PIXI.Text({ text: 'z', style: { fontFamily: 'Arial', fontSize: 14,
@@ -367,16 +426,65 @@ export function makeTextures(app) {
       fontWeight: '900', fill: 0x3adcd4 } });
     z2.anchor.set(0.5); z2.position.set(45, 6); g.addChild(z2);
   });
-  // Salut
   E('hi', (g) => {
     g.circle(22, 26, 12).fill(0xffcf7a);
     g.circle(22, 26, 12).stroke({ width: 2, color: 0x8a5a2b });
-    g.roundRect(34, 8, 8, 16, 4).fill(0xffcf7a);              // main levée
+    g.roundRect(34, 8, 8, 16, 4).fill(0xffcf7a);
     g.roundRect(34, 8, 8, 16, 4).stroke({ width: 2, color: 0x8a5a2b });
     g.moveTo(32, 22).lineTo(36, 16).stroke({ width: 5, color: 0xffcf7a });
     g.circle(18, 24, 2.2).fill(0x3a2a10);
     g.circle(26, 24, 2.2).fill(0x3a2a10);
     g.moveTo(17, 31).lineTo(27, 31).stroke({ width: 2, color: 0x3a2a10 });
+  });
+  E('skull', (g) => {
+    g.circle(24, 22, 16).fill(0xe8ecf2);
+    g.roundRect(16, 32, 16, 10, 4).fill(0xe8ecf2);
+    g.circle(18, 20, 5).fill(0x0e1116);
+    g.circle(30, 20, 5).fill(0x0e1116);
+    g.moveTo(24, 26).lineTo(21, 30).lineTo(27, 30).closePath().fill(0x0e1116);
+    for (let i = 0; i < 3; i++) g.rect(18 + i * 5, 34, 3, 7).fill(0x0e1116);
+  });
+  E('rage', (g) => {
+    g.circle(24, 24, 18).fill(0xff5a1e);
+    g.circle(24, 24, 18).stroke({ width: 3, color: 0x7a2400 });
+    g.moveTo(12, 16).lineTo(21, 20).stroke({ width: 4, color: 0x3a0e00 });
+    g.moveTo(36, 16).lineTo(27, 20).stroke({ width: 4, color: 0x3a0e00 });
+    g.circle(18, 25, 3.4).fill(0x3a0e00);
+    g.circle(30, 25, 3.4).fill(0x3a0e00);
+    g.ellipse(24, 34, 6, 4).fill(0x3a0e00);
+    for (const [x0, y0, x1, y1] of [[6, 6, 12, 12], [42, 6, 36, 12], [5, 26, 11, 26], [43, 26, 37, 26]]) {
+      g.moveTo(x0, y0).lineTo(x1, y1).stroke({ width: 3, color: 0xffd23e });
+    }
+  });
+  E('ghost', (g) => {
+    g.circle(24, 20, 13).fill({ color: 0xe8ecf2, alpha: 0.95 });
+    g.roundRect(11, 20, 26, 20, 8).fill({ color: 0xe8ecf2, alpha: 0.95 });
+    for (let i = 0; i < 3; i++) g.circle(15 + i * 9, 40, 4.5).fill({ color: 0xe8ecf2, alpha: 0.95 });
+    g.circle(19, 20, 3.4).fill(0x2a3550);
+    g.circle(29, 20, 3.4).fill(0x2a3550);
+    g.ellipse(24, 27, 4, 3).fill(0x2a3550);
+  });
+  E('flame', (g) => {
+    g.moveTo(24, 4).lineTo(36, 22).lineTo(33, 34).lineTo(30, 28).lineTo(26, 38)
+      .lineTo(20, 30).lineTo(14, 36).lineTo(12, 22).closePath().fill(0xff7a1e);
+    g.moveTo(24, 14).lineTo(30, 24).lineTo(24, 32).lineTo(18, 24).closePath().fill(0xffd23e);
+  });
+  E('cool', (g) => {
+    g.circle(24, 24, 18).fill(0x3adcd4);
+    g.circle(24, 24, 18).stroke({ width: 2.5, color: 0x0e5a55 });
+    g.roundRect(9, 18, 14, 7, 3).fill(0x0e1116);
+    g.roundRect(25, 18, 14, 7, 3).fill(0x0e1116);
+    g.rect(22, 20, 4, 3).fill(0x0e1116);
+    g.moveTo(9, 18).lineTo(2, 15).stroke({ width: 3, color: 0x0e1116 });
+    g.moveTo(39, 18).lineTo(46, 15).stroke({ width: 3, color: 0x0e1116 });
+    g.moveTo(18, 32).lineTo(30, 32).stroke({ width: 3, color: 0x0e1116 });
+  });
+  E('ggwp', (g) => {
+    g.circle(24, 24, 19).fill(0x151a22);
+    g.circle(24, 24, 19).stroke({ width: 3, color: 0xff7a1e });
+    const t = new PIXI.Text({ text: 'GG WP', style: { fontFamily: 'Arial', fontSize: 13,
+      fontWeight: '900', fill: 0xff7a1e } });
+    t.anchor.set(0.5); t.position.set(24, 24); g.addChild(t);
   });
 
   // ================= TAGS (spray au sol) =================
@@ -385,7 +493,6 @@ export function makeTextures(app) {
     draw(g);
     T['tag_' + id] = gen(g);
   };
-  // Tête de mort
   G9('skull', (g) => {
     g.circle(48, 40, 26).fill({ color: 0xe8ecf2, alpha: 0.9 });
     g.roundRect(36, 58, 24, 18, 6).fill({ color: 0xe8ecf2, alpha: 0.9 });
@@ -394,13 +501,11 @@ export function makeTextures(app) {
     g.moveTo(48, 48).lineTo(44, 54).lineTo(52, 54).closePath().fill(0x0e1116);
     for (let i = 0; i < 4; i++) g.rect(40 + i * 5, 62, 3, 10).fill(0x0e1116);
   });
-  // Flèche
   G9('arrow', (g) => {
     g.moveTo(20, 48).lineTo(62, 48).stroke({ width: 12, color: 0xffd23e });
     g.moveTo(56, 30).lineTo(80, 48).lineTo(56, 66).closePath().fill(0xffd23e);
     g.circle(24, 48, 8).fill(0xff9d2e);
   });
-  // Cible
   G9('target', (g) => {
     g.circle(48, 48, 34).stroke({ width: 7, color: 0xff5a3c });
     g.circle(48, 48, 20).stroke({ width: 6, color: 0xff5a3c });
@@ -410,7 +515,6 @@ export function makeTextures(app) {
     g.moveTo(6, 48).lineTo(20, 48).stroke({ width: 4, color: 0xff5a3c });
     g.moveTo(76, 48).lineTo(90, 48).stroke({ width: 4, color: 0xff5a3c });
   });
-  // Rayures danger
   G9('hazard', (g) => {
     for (let i = -2; i <= 6; i++) {
       g.moveTo(i * 24, 96).lineTo(i * 24 + 48, 0)
@@ -419,7 +523,6 @@ export function makeTextures(app) {
     }
     g.rect(0, 0, 96, 96).stroke({ width: 5, color: 0xffd23e });
   });
-  // Graffiti éclaboussures
   G9('paint', (g) => {
     g.circle(46, 50, 26).fill({ color: 0xc46bff, alpha: 0.9 });
     g.circle(24, 30, 9).fill({ color: 0xc46bff, alpha: 0.8 });
@@ -428,7 +531,6 @@ export function makeTextures(app) {
     g.circle(30, 72, 5).fill({ color: 0xffd23e, alpha: 0.85 });
     g.circle(50, 50, 10).fill({ color: 0xffffff, alpha: 0.5 });
   });
-  // Couronne
   G9('crown', (g) => {
     g.moveTo(20, 70).lineTo(20, 34).lineTo(36, 52).lineTo(48, 24).lineTo(60, 52)
       .lineTo(76, 34).lineTo(76, 70).closePath().fill(0xffd23e);
@@ -437,39 +539,59 @@ export function makeTextures(app) {
     g.circle(22, 32, 3.5).fill(0x3adcd4);
     g.circle(74, 32, 3.5).fill(0x5ede6b);
   });
+  G9('bolt', (g) => {
+    g.moveTo(54, 8).lineTo(28, 50).lineTo(46, 50).lineTo(38, 88)
+      .stroke({ width: 11, color: 0xffd23e });
+    g.moveTo(54, 8).lineTo(28, 50).lineTo(46, 50).lineTo(38, 88)
+      .stroke({ width: 4, color: 0xfff3d6 });
+  });
+  G9('rad', (g) => {
+    g.circle(48, 48, 38).stroke({ width: 6, color: 0xff7a1e });
+    g.circle(48, 48, 7).fill(0xff7a1e);
+    for (let i = 0; i < 3; i++) {
+      const a = i * (Math.PI * 2 / 3) - Math.PI / 2;
+      g.moveTo(48, 48).lineTo(48 + Math.cos(a - 0.4) * 32, 48 + Math.sin(a - 0.4) * 32)
+        .lineTo(48 + Math.cos(a + 0.4) * 32, 48 + Math.sin(a + 0.4) * 32).closePath()
+        .fill({ color: 0xff7a1e, alpha: 0.85 });
+    }
+  });
+  G9('star', (g) => {
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 5;
+      const r = i % 2 === 0 ? 40 : 17;
+      pts.push([48 + Math.cos(a) * r, 48 + Math.sin(a) * r]);
+    }
+    g.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+    g.closePath().fill(0xffd23e);
+    g.circle(48, 48, 6).fill({ color: 0xffffff, alpha: 0.7 });
+  });
+  G9('shield', (g) => {
+    g.moveTo(48, 6).lineTo(82, 20).lineTo(76, 58).lineTo(48, 90).lineTo(20, 58)
+      .lineTo(14, 20).closePath().fill(0x3d8bff);
+    g.moveTo(48, 16).lineTo(72, 26).lineTo(67, 54).lineTo(48, 78).closePath()
+      .fill({ color: 0x9dc9ff, alpha: 0.55 });
+    g.moveTo(48, 26).lineTo(48, 68).stroke({ width: 5, color: 0xe8ecf2 });
+    g.moveTo(34, 40).lineTo(62, 40).stroke({ width: 5, color: 0xe8ecf2 });
+  });
 
   // Bulle d'emote (fond) — l'emote est posée dessus
   {
     const g = new PIXI.Graphics();
     g.roundRect(2, 2, 52, 52, 14).fill({ color: 0x0e1116, alpha: 0.85 });
-    g.roundRect(2, 2, 52, 52, 14).stroke({ width: 2.5, color: 0x5c6679 });
+    g.roundRect(2, 2, 52, 52, 14).stroke({ width: 2.5, color: 0xff7a1e });
     g.moveTo(20, 54).lineTo(14, 66).lineTo(30, 54).closePath().fill({ color: 0x0e1116, alpha: 0.85 });
     T.emote_bubble = gen(g);
   }
 
-  // ================= CACHE-CACHE : corps « prop » (bots déguisements) =================
-  {
-    const g = new PIXI.Graphics();
-    // robot dortoir : coque grise-verte, visière, antenne
-    g.circle(34, 34, 27).fill({ color: 0x8fa08a, alpha: 0.25 });
-    g.circle(34, 34, 24).fill(0x77887a);
-    g.circle(34, 34, 24).stroke({ width: 4, color: 0x556455 });
-    g.circle(24, 26, 9).fill({ color: 0xa8b8a0, alpha: 0.5 });
-    g.roundRect(20, 26, 28, 10, 5).fill(0x39424a);            // visière sombre
-    g.circle(26, 31, 3).fill(0x9df2ec);                        // œil lumineux
-    g.circle(38, 31, 3).fill(0x9df2ec);
-    g.moveTo(34, 10).lineTo(34, 2).stroke({ width: 3, color: 0x556455 });   // antenne
-    g.circle(34, 2, 4).fill(0xff5252);
-    T.prop_body = gen(g);
-  }
-
-  // ================= DUEL : LOOT (grenades + armes au sol) =================
+  // ================= LOOT (grenades + armes au sol) =================
   const lootGren = (id, bodyColor, glowColor, mark) => {
     const g = new PIXI.Graphics();
     g.circle(24, 26, 21).fill({ color: glowColor, alpha: 0.22 });
     g.roundRect(15, 14, 18, 24, 8).fill(bodyColor);
     g.roundRect(15, 14, 18, 24, 8).stroke({ width: 2.5, color: 0x0e1116 });
-    g.roundRect(18, 8, 12, 8, 3).fill(0x39404e);               // capsule
+    g.roundRect(18, 8, 12, 8, 3).fill(0x39404e);
     if (mark === 'cloud') g.circle(24, 24, 5).fill(0xe8ecf2);
     if (mark === 'bolt') { g.moveTo(27, 17).lineTo(21, 25).lineTo(25, 25).lineTo(21, 33)
       .stroke({ width: 2.5, color: 0xfff3d6 }); }
@@ -490,14 +612,17 @@ export function makeTextures(app) {
     g.circle(24, 26, 21).fill({ color: tint, alpha: 0.24 });
     g.roundRect(10, 20, 28, 12, 5).fill(0x2a2f38);
     g.roundRect(10, 20, 28, 12, 5).stroke({ width: 2.5, color: tint });
-    g.roundRect(4, 23, 8, 6, 2).fill(tint);                    // canon
+    g.roundRect(4, 23, 8, 6, 2).fill(tint);
     g.moveTo(24, 8).lineTo(19, 18).lineTo(24, 18).lineTo(20, 27)
-      .stroke({ width: 3, color: 0xfff3d6 });                  // éclair
+      .stroke({ width: 3, color: 0xfff3d6 });
     T['loot_w_' + id] = gen(g);
   };
   lootGun('rapid', 0xffd23e);
   lootGun('heavy', 0xff5252);
   lootGun('reach', 0x3adcd4);
 
+  // ---- Overrides admin (teintes + pixel art) ----
+  applyOverrides(T, overrides);
+  T.colors = { ...OX_COLORS, ...(T.tints || {}) };
   return T;
 }

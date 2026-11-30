@@ -290,18 +290,19 @@ export function rayWall(x, y, ang, maxDist) {
   const dx = Math.cos(ang), dy = Math.sin(ang);
   let best = maxDist;
   for (const [rx, ry, rw, rh] of _walls) {
-    // slab method
-    let t0 = 0, t1 = best;
+    // slab method — avec FLAG de rejet : sans lui, un mur rejeté sur un axe
+    // laisse t0 périmé et crée des impacts fantômes (balles qui meurent en l'air).
+    let t0 = 0, t1 = best, miss = false;
     for (let axis = 0; axis < 2; axis++) {
       const o = axis === 0 ? x : y, d = axis === 0 ? dx : dy;
       const lo = axis === 0 ? rx : ry, hi = axis === 0 ? rx + rw : ry + rh;
-      if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { t0 = Infinity; break; } continue; }
+      if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { miss = true; break; } continue; }
       let ta = (lo - o) / d, tb = (hi - o) / d;
       if (ta > tb) [ta, tb] = [tb, ta];
       t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
-      if (t0 > t1) break;
+      if (t0 > t1) { miss = true; break; }
     }
-    if (t0 !== Infinity && t0 < best && t0 > 0) best = t0;
+    if (!miss && t0 < best && t0 > 0) best = t0;
   }
   for (const c of _crates) {
     if (c.hp <= 0) continue;

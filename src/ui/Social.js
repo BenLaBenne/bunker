@@ -1,6 +1,7 @@
 // src/ui/Social.js — Écrans NEWS (posts admin, notifications pour tous) et
-// AMIS (ajout par pseudo, demandes, invitations en PARTIE via WebSocket :
-// les amis mis en party entrent dans le MÊME match, même équipe en duo/trio).
+// AMIS (ajout par pseudo, demandes, présence en ligne, invitations en PARTIE
+// via WebSocket : les amis mis en party entrent dans le MÊME match, même
+// équipe — jusqu'à 4 pour le 4v4).
 import { api } from '../api.js';
 import { sfx } from '../audio.js';
 
@@ -49,11 +50,10 @@ export class Social {
     net.onMsg('party', (m) => {
       this.party = m.members || [];
       this.renderPartyBar();
-      if (this.el.friends.hidden === false) this.renderPartyBar();
       if (this.party.length) this.cb.toast(`Party : ${this.party.join(' · ')}`);
     });
     net.onMsg('party_err', (m) => {
-      const MSG = { OFFLINE: 'Joueur hors ligne', IN_PARTY: 'Déjà dans une party', FULL: 'Party pleine (3 max)' };
+      const MSG = { OFFLINE: 'Joueur hors ligne', IN_PARTY: 'Déjà dans une party', FULL: 'Party pleine (4 max)' };
       this.cb.toast(MSG[m.error] || 'Party : ' + (m.error || 'erreur'));
     });
   }
@@ -133,11 +133,13 @@ export class Social {
       const { friends } = await api.friends();
       this.friends = friends;
       const rows = friends.length ? friends.map(f => {
+        const online = f.online ? '<span class="badge ok">EN LIGNE</span>'
+          : '<span class="badge nopub">HORS LIGNE</span>';
         let badge, actions;
         if (f.status === 'accepted') {
-          badge = '<span class="badge ok">AMIS</span>';
+          badge = '<span class="badge pub">AMIS</span>';
           actions = `<button class="mini-btn primary" data-act="invite" data-id="${f.id}"
-            data-uname="${esc(f.uname)}">INVITER EN PARTIE</button>
+            data-uname="${esc(f.uname)}" ${f.online ? '' : 'disabled title="Hors ligne"'}>INVITER EN PARTIE</button>
             <button class="mini-btn danger" data-act="remove" data-id="${f.id}">Retirer</button>`;
         } else if (f.status === 'pending' && !f.mine) {
           badge = '<span class="badge pub">DEMANDE</span>';
@@ -148,7 +150,7 @@ export class Social {
           actions = `<button class="mini-btn danger" data-act="remove" data-id="${f.id}">Annuler</button>`;
         }
         return `<div class="admin-row" data-id="${f.id}">
-          <b class="uname">${esc(f.uname)}</b>${badge}
+          <b class="uname">${esc(f.uname)}</b>${badge}${online}
           <span class="grow"></span>${actions}
         </div>`;
       }).join('') : '<div class="footnote">Aucun ami — ajoute ton premier allié ci-dessus !</div>';
@@ -171,10 +173,18 @@ export class Social {
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
     const act = btn.dataset.act;
+    if (act === 'leaveparty') {
+      this.cb.net.send({ t: 'party_leave' });
+      this.party = [];
+      this.renderPartyBar();
+      return;
+    }
+    if (act === 'invite' && btn.disabled) {
+      this.cb.toast(`${btn.dataset.uname} est hors ligne — réessaie plus tard`);
+      return;
+    }
     try {
-      if (act === 'add') {
-        // (non utilisé : bouton dédié)
-      } else if (act === 'accept') {
+      if (act === 'accept') {
         await api.friendAccept(Number(btn.dataset.id));
         this.cb.toast('Ami ajouté !');
         sfx.play('cube');
@@ -186,10 +196,6 @@ export class Social {
       } else if (act === 'invite') {
         this.cb.net.send({ t: 'party_invite', uname: btn.dataset.uname });
         this.cb.toast(`Invitation envoyée à ${btn.dataset.uname}`);
-      } else if (act === 'leaveparty') {
-        this.cb.net.send({ t: 'party_leave' });
-        this.party = [];
-        this.renderPartyBar();
       }
     } catch (er) { this.cb.toast('Erreur : ' + (er.code || er.message)); }
   }

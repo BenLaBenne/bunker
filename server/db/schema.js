@@ -86,6 +86,11 @@ export function schemaStatements(dialect) {
     `user_id INTEGER, friend_id INTEGER, status VARCHAR(12) DEFAULT 'pending', created_at TIMESTAMPTZ,
      PRIMARY KEY (user_id, friend_id)`);
 
+  // ---- Textures admin (overrides : teinte + pixel art, clé = id de texture) ----
+  T('textures',
+    `key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT`,
+    `key VARCHAR(32) PRIMARY KEY, data TEXT NOT NULL, updated_at TIMESTAMPTZ`);
+
   S.push('CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);');
   S.push('CREATE INDEX IF NOT EXISTS idx_users_trophies ON users(trophies);');
   S.push('CREATE INDEX IF NOT EXISTS idx_maps_published ON maps(published);');
@@ -116,7 +121,7 @@ export async function migrateColumns(db) {
   // ajoutée ici au boot (ALTER TABLE ADD COLUMN), sans jamais supprimer de données.
   const COLS = [
     // users (base v2 déjà riche ; `fighter` = sélection persistée, route des Trophées)
-    ['users', 'fighter', "TEXT DEFAULT 'ranger'", "TEXT DEFAULT 'ranger'"],
+    ['users', 'fighter', "TEXT DEFAULT 'fusion'", "TEXT DEFAULT 'fusion'"],
     ['users', 'is_admin', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
     ['users', 'banned', 'SMALLINT DEFAULT 0', 'INTEGER DEFAULT 0'],
     ['users', 'suspended_until', 'TIMESTAMPTZ', 'TEXT'],

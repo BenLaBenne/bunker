@@ -1,6 +1,6 @@
 // src/main.js — Boot : Pixi, écrans, réseau, scène de jeu. Point d'entrée unique.
-// Route des Trophées + sélection du fighter, choix du MODE, BOUTIQUE, NEWS,
-// AMIS/PARTY, emotes & tags en match.
+// Route des Trophées + sélection de la CAPACITÉ, choix du MODE, BOUTIQUE, NEWS,
+// AMIS/PARTY, emotes & tags en match, textures admin appliquées au boot.
 import { api } from './api.js';
 import { Net } from './net.js';
 import { Menu } from './ui/Menu.js';
@@ -21,7 +21,7 @@ async function boot() {
   // ---- Settings (localStorage + serveur) ----
   const settings = Object.assign(
     { controls: 'auto', quality: 'auto', sound: true, vibrate: true },
-    JSON.parse(localStorage.getItem('bunker_settings') || '{}')
+    JSON.parse(localStorage.getItem('oxide_settings') || '{}')
   );
   const isTouch = ('ontouchstart' in window) && window.matchMedia('(pointer: coarse)').matches;
   // 'auto' → PC = souris+clavier (SANS joysticks) · mobile = joysticks BrawlStars
@@ -31,10 +31,26 @@ async function boot() {
     return isTouch ? 'joystick' : 'mouse';   // auto : selon l'appareil
   };
 
+  // ---- Textures admin (overrides) : appliquées à la génération ----
+  let texOverrides = {};
+  try {
+    const t = await api.textures();
+    texOverrides = t.textures || {};
+  } catch { /* défauts OXIDE */ }
+  function reloadTextures() {
+    // Régénère TOUTES les textures avec les overrides à jour (appelé sur texupd)
+    api.textures().then(t => {
+      const nt = makeTextures(app, t.textures || {});
+      Object.assign(tex, nt);
+      tex.colors = nt.colors; tex.pxGrid = nt.pxGrid; tex.tints = nt.tints;
+      menu.toast('Textures mises à jour par l\'admin', 2200);
+    }).catch(() => {});
+  }
+
   // ---- Pixi ----
   const app = new PIXI.Application();
   await app.init({
-    background: 0x14171d,
+    background: 0x12100d,
     antialias: false,
     resolution: settings.quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     autoDensity: true,
@@ -43,7 +59,7 @@ async function boot() {
   });
   $('game').appendChild(app.canvas);
 
-  const tex = makeTextures(app);
+  const tex = makeTextures(app, texOverrides);
   const renderer = new Renderer(app, tex);
   const fx = new FX(renderer.layers, tex);
   renderer.resize(window.innerWidth, window.innerHeight);
@@ -60,15 +76,15 @@ async function boot() {
     onSpecPrev: () => scene && scene.spectateCycle(-1),
     onSpecNext: () => scene && scene.spectateCycle(1),
     onEmote: (i) => scene && scene.sendEmote(i),
+    onEmoteEmpty: () => menu.toast('Aucune emote dans ce slot — équipe-la dans la BOUTIQUE !'),
     onTag: () => scene && scene.sendTag(),
-    onGrenSel: (k) => scene && scene.sendGrenSel(k),
-    onDisguise: () => scene && scene.sendDisguise()
+    onGrenSel: (k) => scene && scene.sendGrenSel(k)
   });
   hud.attachControls(controls);
   const scene = new GameScene(app, renderer, fx, hud, controls, net, settings);
 
   let user = null;
-  let fightersData = null;          // route des Trophées (fighters + déblocages)
+  let capsData = null;              // route des Trophées (capacités + déblocages)
   let queued = false;
   let matchActive = false;
   let lastNewsId = Number(localStorage.getItem('bk_news_last') || 0);
@@ -87,11 +103,11 @@ async function boot() {
     }
   }
 
-  async function refreshFighters() {
+  async function refreshCaps() {
     try {
-      fightersData = await api.fighters();
-      menu.setFighters(fightersData);
-      return fightersData;
+      capsData = await api.capacities();
+      menu.setCaps(capsData);
+      return capsData;
     } catch { return null; }
   }
 
@@ -126,24 +142,28 @@ async function boot() {
         applyMode();
         applyQuality();
       }
-      refreshFighters();
+      refreshCaps();
       refreshNewsBadge();
       menu.toast(`Bienvenue ${user.uname} !`);
     },
     onPlay: (mode) => startQueue(mode),
     onTrophies: async () => {
-      await refreshFighters();
+      await refreshCaps();
       menu.renderTrophies();
       menu.showTrophies();
     },
-    onFighterPick: (id) => {
-      api.selectFighter(id).catch(() => {});
-      if (net.open) net.setFighter(id);
-      menu.toast('Fighter sélectionné : ' + id.toUpperCase());
+    onCapPick: (id) => {
+      api.selectCapacity(id).catch(() => {});
+      if (net.open) net.setCap(id);
+      menu.toast('Capacité sélectionnée : ' + id.toUpperCase());
+    },
+    onCapLocked: (c) => {
+      menu.toast(c ? `${c.name} se débloque à ${c.trophies} trophées !`
+        : 'Capacité verrouillée — gagne des trophées !');
     },
     onLogout: async () => {
       await api.logout().catch(() => {});
-      user = null; fightersData = null;
+      user = null; capsData = null;
       menu.showAuth();
     },
     onAdmin: () => admin.open(),
@@ -157,7 +177,7 @@ async function boot() {
     onCancelQueue: () => { net.leave(); menu.showMain(); },
     onSettings: (s) => {
       Object.assign(settings, s);
-      localStorage.setItem('bunker_settings', JSON.stringify(s));
+      localStorage.setItem('oxide_settings', JSON.stringify(s));
       sfx.enabled = s.sound !== false;
       applyMode();
       applyQuality();
@@ -196,20 +216,23 @@ async function boot() {
     }
   }
 
-  // ---- Clavier PC : emotes (1-4) + tag (T) + grenades (F lance, C change) + transformation (H) ----
+  // ---- Clavier PC : emotes (1-4) + tag (T) + grenades (F lance, C change) ----
   controls.onEmote = (i) => scene && scene.sendEmote(i);
   controls.onTag = () => scene && scene.sendTag();
   controls.onGrenadeCycle = () => {
-    if (!scene || !scene.active || scene.modeInfo.key !== 'duel') return;
+    if (!scene || !scene.active) return;
     const order = ['smoke', 'flash', 'glue', 'fire'];
-    const has = order.filter(k => (scene.myGren && scene.myGren[k]) > 0);
+    const inf = scene.myGrenInfinite;
+    const has = inf ? order : order.filter(k => (scene.myGren && scene.myGren[k]) > 0);
     if (!has.length) { menu.toast('Aucune grenade — ramasse du loot au sol !'); return; }
     const cur = has.indexOf(scene.myGrenSel);
     const next = has[(cur + 1) % has.length];
     scene.sendGrenSel(next);
     menu.toast('GRENADE : ' + next.toUpperCase());
   };
-  controls.onDisguise = () => scene && scene.sendDisguise();
+
+  // ---- Debug hook (tests automatiques) ----
+  window.__OX = { get scene() { return scene; }, get net() { return net; }, get user() { return user; } };
 
   // ---- Boucle ----
   app.ticker.add((t) => {
@@ -224,11 +247,12 @@ async function boot() {
   // ---- Réseau ----
   net.onMsg('lobby', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
   net.onMsg('queued', (m) => { if (queued) menu.updateQueue(m.cd, m.n); });
-  net.onMsg('fighter_ok', (m) => { /* confirmation serveur du fighter choisi */ });
-  net.onMsg('fighter_err', () => {
-    menu.toast('Fighter verrouillé — gagne des trophées pour le débloquer !');
-    if (fightersData && user) { net.setFighter(user.fighter || 'ranger'); }
+  net.onMsg('cap_ok', (m) => { /* confirmation serveur de la capacité choisie */ });
+  net.onMsg('cap_err', () => {
+    menu.toast('Capacité verrouillée — gagne des trophées pour la débloquer !');
+    if (capsData && user) { net.setCap(capsData.selected || user.cap || 'fusion'); }
   });
+  net.onMsg('texupd', () => reloadTextures());
   net.onMsg('news', (m) => {
     // Notification en direct d'une nouvelle news
     newsCount++;
@@ -247,7 +271,7 @@ async function boot() {
   });
   net.onMsg('auth_err', () => {
     net.close();
-    menu.showAuth('SESSION_EXPIRÉE');
+    menu.showAuth('SESSION EXPIRÉE');
   });
   net.onMsg('close', () => {
     if (matchActive && !scene.endShown) {
@@ -267,7 +291,7 @@ async function boot() {
     try {
       await net.connect(null);
     } catch (e) {
-      if (e && e.message === 'AUTH') { menu.showAuth('SESSION_EXPIRÉE'); return; }
+      if (e && e.message === 'AUTH') { menu.showAuth('SESSION EXPIRÉE'); return; }
       // une seule relance (réveil Render)
       await new Promise(r => setTimeout(r, 4000));
       try { await net.connect(null); }
@@ -275,13 +299,13 @@ async function boot() {
     }
   }
 
-  async function startQueue(mode = 'solo') {
-    menu.showQueue(0, 1);           // sélection du fighter AVANT le départ
+  async function startQueue(mode = '1v1') {
+    menu.showQueue(0, 1);           // sélection de la capacité AVANT le départ
     await ensureConnected();
     if (!net.open) { menu.showMain(); return; }
     queued = true;
     net.emotes = (user && user.emotes) || [];
-    net.queue(menu.selectedFighter, mode);
+    net.queue(menu.selectedCap, mode);
   }
 
   function leaveMatch() {
@@ -301,12 +325,12 @@ async function boot() {
       user = u;
       menu.setUser(u);
     } catch {}
-    const prev = fightersData ? fightersData.unlocked : null;
-    const data = await refreshFighters();
-    // Annonce des nouveaux fighters débloqués pendant le match
+    const prev = capsData ? capsData.unlocked : null;
+    const data = await refreshCaps();
+    // Annonce des nouvelles capacités débloquées pendant le match
     if (data && prev && data.unlocked.length > prev.length) {
-      const news = data.fighters.filter(f => data.unlocked.includes(f.id) && !prev.includes(f.id));
-      if (news.length) menu.toast('NOUVEAU FIGHTER DÉBLOQUÉ : ' + news.map(f => f.name).join(' · '), 4200);
+      const news = data.capacities.filter(c => data.unlocked.includes(c.id) && !prev.includes(c.id));
+      if (news.length) menu.toast('NOUVELLE CAPACITÉ DÉBLOQUÉE : ' + news.map(c => c.name).join(' · '), 4200);
     }
     refreshNewsBadge();
   }
@@ -317,7 +341,7 @@ async function boot() {
     user = u;
     menu.setUser(u);
     menu.showMain();
-    refreshFighters();
+    refreshCaps();
     refreshNewsBadge();
     if (u.settings && Object.keys(u.settings).length) {
       Object.assign(settings, u.settings);
@@ -338,5 +362,5 @@ async function boot() {
 boot().catch(err => {
   console.error(err);
   document.body.insertAdjacentHTML('beforeend',
-    '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;background:#14171d;font-family:Arial">Erreur de chargement — recharge la page</div>');
+    '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;background:#12100d;font-family:Arial">Erreur de chargement — recharge la page</div>');
 });

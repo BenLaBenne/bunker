@@ -1,10 +1,9 @@
 // server/game/Bots.js — IA des bots : perception, poursuite, strafe, esquive de balles,
 // ramassage de cubes et de loot, destruction de caisses, survie de la zone,
-// GRENADES du duel, achèvement des joueurs À TERRE, et CACHE-CACHE :
-//  · « props » : bots qui errent paisiblement (ils se confondent avec le joueur caché) ;
-//  · chercheur (bot) : patrouille et tire sur les suspects avec ses X chances.
-// Partage les mêmes entrées qu'un humain (in.mx/my/ax/ay/ad/s/g) → équité totale.
-// Fighter-aware : portée idéale et usage de la super dépendent du fighter.
+// GRENADES (loot — et rafale continue en GRENADES ONLY), achèvement des joueurs
+// À TERRE (sinon ils se relèvent !). Partage les mêmes entrées qu'un humain
+// (in.mx/my/ax/ay/ad/s/g) → équité totale. Capacité-aware : portée idéale et
+// usage de la super dépendent de la capacité.
 import { CFG } from './const.js';
 import { losClear, findPath } from './map.js';
 
@@ -12,9 +11,9 @@ const TAU = Math.PI * 2;
 const norm = a => { a %= TAU; if (a > Math.PI) a -= TAU; if (a < -Math.PI) a += TAU; return a; };
 const D = CFG.BOT_DIFFICULTY;
 
-/** Portée de combat idéale selon le fighter. */
+/** Portée de combat idéale selon la capacité. */
 function idealRange(u) {
-  const A = u.F.attack;
+  const A = u.C.attack;
   switch (A.kind) {
     case 'melee': return 60;
     case 'shotgun': return 230;
@@ -42,7 +41,7 @@ function visibleEnemy(match, u) {
     if (d > D.aggro * 1.2) continue;
     if (t.inBush && d > CFG.BUSH_REVEAL_R + 40) continue;
     if (match.inSmoke(t) && d > 150) continue;                 // caché par un fumigène
-    if (u.F.attack.kind !== 'lob' && !losClear(u.x, u.y, t.x, t.y)) continue;
+    if (u.C.attack.kind !== 'lob' && !losClear(u.x, u.y, t.x, t.y)) continue;
     if (d < bd) { bd = d; best = t; }
   }
   return best;
@@ -84,7 +83,7 @@ function steer(u, tx, ty) {
   u.in.mx = (tx - u.x) / d; u.in.my = (ty - u.y) / d;
 }
 
-/** Errance générique (props du cache-cache + errance de combat). */
+/** Errance générique (déplacement vers un point de la zone sûre). */
 function wander(match, u, dt, scan) {
   const bt = u.bot;
   if (!bt.wanderX || Math.hypot(bt.wanderX - u.x, bt.wanderY - u.y) < 70) {
@@ -104,24 +103,23 @@ function scanAim(match, u) {
   u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
 }
 
+/** Grenades en stock ? */
+function hasGren(u) {
+  return u.gren.smoke + u.gren.flash + u.gren.glue + u.gren.fire > 0;
+}
+
 export const Bots = {
   think(match, u, dt) {
     const bt = u.bot;
     if (!bt) return;
     if (u.dash || u.leap) return;   // pendant une super de déplacement, on subit
 
-    // ---- CACHE-CACHE : comportements dédiés ----
-    if (match.mode === 'prophunt') {
-      if (u.role === 'seeker') return this.seekerThink(match, u, dt);
-      return wander(match, u, dt);          // props (et caché bot) : errent paisiblement
-    }
-
     // --- Perception ---
     const enemy = visibleEnemy(match, u);
     if (enemy && bt.target !== enemy.id) { bt.target = enemy.id; bt.reactT = D.reaction; }
     else if (!enemy) bt.target = null;
 
-    // --- Danger : zone de radium prioritaire (modes survie uniquement) ---
+    // --- Danger : zone d'oxyde prioritaire ---
     const z = match.zone;
     const dz = Math.hypot(u.x - z.x, u.y - z.y);
     const mustRun = match.M.zone && dz > z.r - 90;
@@ -134,9 +132,9 @@ export const Bots = {
       return;
     }
 
-    // --- Esquive de balles ---
+    // --- Esquive de balles (sans objet en GRENADES ONLY : les grenades sont lobées) ---
     bt.dodgeT -= dt;
-    if (bt.dodgeT <= 0 && incomingBullet(match, u) && Math.random() < D.dodge) {
+    if (!match.M.grenOnly && bt.dodgeT <= 0 && incomingBullet(match, u) && Math.random() < D.dodge) {
       bt.dodgeT = 0.35;
       bt.strafe = Math.random() < 0.5 ? 1 : -1;
     }
@@ -150,8 +148,8 @@ export const Bots = {
     // --- Combat ---
     if (enemy) { this.combat(match, u, enemy, dt); return; }
 
-    // --- Objectifs économiques : loot (duel) puis cubes puis caisses ---
-    if (match.mode === 'duel') {
+    // --- Objectifs économiques : loot (pas en GRENADES ONLY) puis cubes puis caisses ---
+    if (!match.M.grenOnly) {
       let loot = null, ld = Infinity;
       for (const l of match.loot) {
         const d = Math.hypot(l.x - u.x, l.y - u.y);
@@ -176,12 +174,12 @@ export const Bots = {
       const d = Math.hypot(c.x - u.x, c.y - u.y);
       if (d < gd) { gd = d; crate = c; }
     }
-    if (crate && gd < 460) {
+    if (crate && gd < 460 && !match.M.grenOnly) {
       moveToward(match, u, crate.x, crate.y, dt);
       const a = Math.atan2(crate.y - u.y, crate.x - u.x);
       u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
-      u.in.ad = Math.max(0.25, Math.min(1, gd / u.F.attack.range));
-      u.in.s = gd < Math.max(240, u.F.attack.range) ? 1 : 0;
+      u.in.ad = Math.max(0.25, Math.min(1, gd / u.C.attack.range));
+      u.in.s = gd < Math.max(240, u.C.attack.range) ? 1 : 0;
       return;
     }
 
@@ -190,45 +188,17 @@ export const Bots = {
     this.scanAim(match, u);
   },
 
-  /** CACHE-CACHE — le chercheur (bot) patrouille et tire sur les suspects. */
-  seekerThink(match, u, dt) {
-    const bt = u.bot;
-    // Choix d'une cible suspecte : n'importe quelle unité visible (props + caché)
-    let suspect = null, sd = Infinity;
-    for (const t of match.units) {
-      if (t === u || t.dead || t.downed) continue;
-      const d = Math.hypot(t.x - u.x, t.y - u.y);
-      if (d > D.aggro) continue;
-      if (t.inBush && d > CFG.BUSH_REVEAL_R + 60) continue;
-      if (!losClear(u.x, u.y, t.x, t.y)) continue;
-      // Un suspect qui BOUGE est plus intéressant qu'un prop immobile
-      const score = d - (t.moved ? 220 : 0);
-      if (score < sd) { sd = score; suspect = t; }
-    }
-    if (suspect) {
-      this.combat(match, u, suspect, dt);
-      // Le chercheur dose ses tirs : il ne gaspille pas tout d'un coup
-      bt.reactT -= dt;
-      if (bt.reactT <= 0 && u.shots > 0 && Math.random() < 0.25) {
-        u.in.s = 1;
-        bt.reactT = 0.9 + Math.random() * 1.2;
-      }
-      return;
-    }
-    wander(match, u, dt);
-  },
-
   scanAim(match, u) {
     scanAim(match, u);
   },
 
   combat(match, u, enemy, dt) {
     const bt = u.bot;
-    const A = u.F.attack;
+    const A = u.C.attack;
     const dx = enemy.x - u.x, dy = enemy.y - u.y;
     const d = Math.hypot(dx, dy) || 1;
 
-    // Positionnement : portée idéale du fighter (impossible sans jambes)
+    // Positionnement : portée idéale de la capacité (impossible sans jambes)
     if (u.legs > 0) {
       bt.strafeT -= dt;
       if (bt.strafeT <= 0) { bt.strafe = Math.random() < 0.5 ? 1 : -1; bt.strafeT = 0.9 + Math.random() * 1.1; }
@@ -245,33 +215,36 @@ export const Bots = {
     // Visée avec erreur (croissante avec la distance) + anticipation
     bt.reactT -= dt;
     const err = bt.aimErr || D.aimError;
-    const tof = d / A.speed;
+    const spd = match.M.grenOnly ? CFG.GRENADE.speed : A.speed;
+    const tof = d / spd;
     const px = enemy.x + Math.max(-90, Math.min(90, enemy.vx * tof));
     const py = enemy.y + Math.max(-90, Math.min(90, enemy.vy * tof));
-    const spreadErr = err * (0.6 + (d / A.range) * 1.6);
+    const spreadErr = err * (0.6 + (d / Math.max(1, A.range)) * 1.6);
     const a = Math.atan2(py - u.y, px - u.x) + (Math.random() * 2 - 1) * spreadErr;
     u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
     // Distance normalisée pour les lancers de grenades / le saut
-    u.in.ad = Math.max(0.25, Math.min(1, d / A.range));
+    u.in.ad = Math.max(0.25, Math.min(1, d / (match.M.grenOnly ? CFG.GRENADE.range : A.range)));
     const enemyVisible = (!enemy.inBush || d < CFG.BUSH_REVEAL_R) &&
       !(match.inSmoke(enemy) && d > 150);
-    u.in.s = (bt.reactT <= 0 && enemyVisible && d < Math.max(D.aggro, A.range) &&
-      (A.kind === 'lob' || losClear(u.x, u.y, enemy.x, enemy.y))) ? 1 : 0;
 
-    // Grenades (duel) : usage opportuniste à moyenne portée
-    if (match.mode === 'duel' && d < 480 && d > 140) {
-      const total = u.gren.smoke + u.gren.flash + u.gren.glue + u.gren.fire;
-      if (total > 0 && Math.random() < 0.02) {
+    if (match.M.grenOnly) {
+      // GRENADES ONLY : tir = lancer de grenade dès que la cadence le permet
+      u.in.s = enemyVisible && d < CFG.GRENADE.range * 1.05 ? 1 : 0;
+    } else {
+      u.in.s = (bt.reactT <= 0 && enemyVisible && d < Math.max(D.aggro, A.range) &&
+        (A.kind === 'lob' || losClear(u.x, u.y, enemy.x, enemy.y))) ? 1 : 0;
+      // Grenades du loot : usage opportuniste à moyenne portée
+      if (d < 480 && d > 140 && hasGren(u) && Math.random() < 0.02) {
         match.throwGrenade(u, a, Math.max(0.25, Math.min(1, d / CFG.GRENADE.range)));
       }
     }
 
-    // Super à bon escient selon le fighter
+    // Super à bon escient selon la capacité
     if (u.chg >= 1) this.trySuper(match, u, enemy, d);
   },
 
   trySuper(match, u, enemy, d) {
-    const S = u.F.super;
+    const S = u.C.super;
     const a = Math.atan2(enemy.y - u.y, enemy.x - u.x);
     u.in.ax = Math.cos(a); u.in.ay = Math.sin(a);
     u.in.ad = Math.max(0.25, Math.min(1, d / Math.max(1, S.range || S.dist || 400)));

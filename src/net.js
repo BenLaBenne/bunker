@@ -1,5 +1,5 @@
 // src/net.js — Client WebSocket du jeu : connexion, file d'attente (par mode),
-// entrées, grenades (duel), transformation (cache-cache), emotes/tags, party.
+// entrées, grenades (loot ou GRENADES ONLY), emotes/tags, party entre amis.
 export class Net {
   constructor() {
     this.ws = null;
@@ -41,14 +41,13 @@ export class Net {
   }
 
   send(obj) { if (this.open && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj)); }
-  queue(fighter, mode) { this.send({ t: 'queue', fighter: fighter || undefined, mode: mode || 'solo' }); }
-  setFighter(id) { this.send({ t: 'fighter', id }); }
+  queue(cap, mode) { this.send({ t: 'queue', cap: cap || undefined, mode: mode || '1v1' }); }
+  setCap(id) { this.send({ t: 'cap', id }); }
   leave() { this.send({ t: 'leave' }); }
   input(mx, my, ax, ay, s, ad) { this.send({ t: 'in', mx, my, ax, ay, s: s ? 1 : 0, ad: ad || 0.55 }); }
   superReq() { this.send({ t: 'g' }); }
   grenade(ax, ay, ad) { this.send({ t: 'n', ax, ay, ad: ad || 0.55 }); }
   grenadeSel(k) { this.send({ t: 'gsel', k }); }
-  disguise() { this.send({ t: 'disg' }); }
   emote(i) { this.send({ t: 'emote', i }); }
   tag() { this.send({ t: 'tag' }); }
   close() { try { this.ws && this.ws.close(); } catch {} this.open = false; }

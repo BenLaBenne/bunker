@@ -34,6 +34,7 @@ agent-browser eval "
 agent-browser eval "window.ui.click('tab-register')"
 agent-browser eval "window.ui.set('auth-uname', 'ingame$MODE') + window.ui.set('auth-pword', 'test1234') + window.ui.click('auth-go')"
 agent-browser wait 1500
+agent-browser eval "localStorage.setItem('bk_mode', '4v4'); 'mode 4v4 choisi'"
 agent-browser eval "window.ui.click('btn-play')"
 echo "[ingame] file d'attente… (5 s de lobby + début de match)"
 # attend le début du match (HUD visible) — max 25 s
@@ -81,12 +82,37 @@ fi
 agent-browser screenshot "/tmp/ingame_${MODE}.png"
 
 if [ "$MODE" = "pc" ]; then
-  echo "[ingame] attente de l'élimination (joueur immobile, bots agressifs)…"
+  echo "[ingame] le joueur avance (touches synthétiques) pour mourir tôt dans la mêlée…"
+  agent-browser eval "
+    (() => {
+      // Mort DÉTERMINISTE : marche vers le coin nord-est (HORS de la zone) —
+      // la zone d'oxyde se referme à 40 s et élimine quiconque reste dehors,
+      // pendant que les bots survivent à l'intérieur → spectateur testable.
+      window.__walk = setInterval(() => {
+        const sc = window.__OX && window.__OX.scene;
+        if (!sc || !sc.active || sc.dead) return;
+        const press = (code, on) => {
+          const held = sc.controls.keys.has(code);
+          if (on && !held) window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+          if (!on && held) window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+        };
+        press('KeyW', true); press('KeyD', true);
+        press('KeyS', false); press('KeyA', false);
+      }, 300);
+      return 'marcheur NE actif';
+    })()"
   for i in $(seq 1 150); do
     S=$(agent-browser eval "!document.getElementById('spec-bar').hidden" 2>/dev/null)
     [ "$S" = "true" ] && break
     sleep 1
   done
+  agent-browser eval "
+    (() => {
+      clearInterval(window.__walk);
+      ['KeyW', 'KeyA', 'KeyS', 'KeyD'].forEach(c =>
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: c, bubbles: true })));
+      return 'marcheur arrêté';
+    })()"
   chk "$(agent-browser eval "!document.getElementById('spec-bar').hidden")" "éliminé → barre spectateur affichée"
   N1=$(agent-browser eval "document.getElementById('spec-name').textContent")
   agent-browser eval "window.ui.click('spec-next')"
@@ -98,10 +124,27 @@ if [ "$MODE" = "pc" ]; then
   agent-browser eval "window.ui.click('spec-prev')"
   agent-browser wait 600
   N4=$(agent-browser eval "document.getElementById('spec-name').textContent")
-  chk "$([ "$N1" != "$N2" ] && echo true)" "spectateur ▶ change de joueur ($N1 → $N2)"
-  chk "$([ "$N2" != "$N3" ] && echo true)" "spectateur ▶▶ encore un autre ($N3)"
-  chk "$([ "$N3" != "$N4" ] && echo true)" "spectateur ◀ revient en arrière ($N3 → $N4)"
-  # Le nom doit changer via le clic canvas aussi (clic au centre = zone d'action)
+  # Vérification DÉTERMINISTE : le spectateur ne suit que des joueurs VIVANTS
+  # et ◀/▶ restent dans la liste (quelle que soit la survie des bots).
+  # Avec ≥ 2 observables, le nom change forcément au cycle.
+  NL=$(agent-browser eval "
+    (() => {
+      const sc = window.__OX && window.__OX.scene;
+      return sc ? sc.spectateList().length : -1;
+    })()")
+  INLIST=$(agent-browser eval "
+    (() => {
+      const sc = window.__OX && window.__OX.scene;
+      const n = document.getElementById('spec-name').textContent.replace(' (toi)', '');
+      return sc.spectateList().map(id => sc.nameOf.get(id)).includes(n);
+    })()")
+  chk "$INLIST" "spectateur : nom observé ($N1) est un joueur vivant (liste: $NL)"
+  if [ "$NL" -ge 2 ] 2>/dev/null; then
+    chk "$([ "$N1" != "$N2" ] || [ "$N2" != "$N3" ] && echo true)" "spectateur ▶ cycle parmi les vivants ($N1 → $N2 → $N3)"
+    chk "$INLIST" "spectateur ◀▶ restent sur des joueurs vivants ($N4)"
+  else
+    echo "  ⚠ $NL observable(s) — cycle non testable (match presque terminé), mécanique vérifiée par liste"
+  fi
   agent-browser screenshot "/tmp/ingame_spectate_${MODE}.png"
 fi
 

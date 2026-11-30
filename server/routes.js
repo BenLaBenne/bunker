@@ -1,12 +1,15 @@
-// server/routes.js — API HTTP : auth simple (uname & pword), santé, paramètres,
-// route des Trophées (fighters débloqués + sélection), BOUTIQUE (skins, emotes,
-// tags + dessins personnalisés), NEWS et AMIS.
+// server/routes.js — API HTTP OXIDE v2 : auth simple (uname & pword), santé,
+// paramètres, route des Trophées (CAPACITÉS débloquées + sélection), BOUTIQUE
+// (skins, emotes, tags + dessins personnalisés), textures admin publiques,
+// NEWS et AMIS (corrigés : sans doublons, présence en ligne, acceptation
+// robuste dans les deux sens).
 import { Router } from 'express';
 import { db } from './db/index.js';
 import { hashPassword, verifyPassword, createSession, destroySession, setSessionCookie,
          clearSessionCookie, requireAuth, publicUser, validateUname, validatePassword } from './auth.js';
-import { FIGHTERS, unlockedIds } from './game/fighters.js';
+import { CAPACITIES, unlockedIds } from './game/capacities.js';
 import { CATALOG, itemById, validateDrawing, CUSTOM_COST, CUSTOM_LIMIT } from './game/shop.js';
+import { runtime } from './game/state.js';
 
 const now = () => new Date().toISOString();
 /** Rate-limit mémoire très simple (fenêtre glissante par IP+route). */
@@ -29,7 +32,7 @@ export function apiRoutes() {
   const r = Router();
 
   r.get('/health', (_req, res) => res.json({ ok: true, time: Date.now() }));
-  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 5 }));
+  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 6, modes: ['1v1', '2v2', '3v3', '4v4', '1v1g', '2v2g', '3v3g', '4v4g'] }));
 
   // ---------- Auth (contrat conservé : uname & pword) ----------
   r.post('/auth/register', limit(12, 5 * 60000), async (req, res) => {
@@ -44,8 +47,8 @@ export function apiRoutes() {
       const countRows = await db.query('SELECT COUNT(*) AS c FROM users');
       const isFirst = Number(countRows[0].c) === 0;
       const inserted = await db.query(
-        `INSERT INTO users (uname, password_hash, is_admin, created_at, last_login) VALUES (?,?,?,?,?) RETURNING id`,
-        [uname, hash, isFirst ? 1 : 0, now(), now()]);
+        `INSERT INTO users (uname, password_hash, is_admin, fighter, created_at, last_login) VALUES (?,?,?,?,?,?) RETURNING id`,
+        [uname, hash, isFirst ? 1 : 0, 'fusion', now(), now()]);
       const userId = inserted[0].id;
       const token = await createSession(userId);
       setSessionCookie(res, req, token);
@@ -79,36 +82,40 @@ export function apiRoutes() {
 
   r.get('/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
 
-  // ---------- Route des Trophées ----------
-  // Liste complète des fighters + état de déblocage selon les trophées du joueur.
-  r.get('/fighters', requireAuth, (req, res) => {
+  // ---------- Route des Trophées : CAPACITÉS ----------
+  // Liste complète des capacités + état de déblocage selon les trophées.
+  const sendCapacities = (req, res) => {
     const tr = req.user.trophies || 0;
     const unlocked = unlockedIds(tr);
     res.json({
-      fighters: FIGHTERS.map(f => ({
-        id: f.id, name: f.name, role: f.role, trophies: f.trophies, color: f.color,
-        hp: f.hp, speed: f.speed, ammo: f.ammo, reload: f.reload,
-        attack: { kind: f.attack.kind, name: f.attack.name, dmg: f.attack.dmg, range: f.attack.range,
-          effect: f.attack.effect || null },
-        super: { kind: f.super.kind, name: f.super.name, desc: f.super.desc, effect: f.super.effect || null },
-        desc: f.desc, unlocked: unlocked.includes(f.id)
+      capacities: CAPACITIES.map(c => ({
+        id: c.id, name: c.name, role: c.role, trophies: c.trophies, color: c.color,
+        hp: c.hp, speed: c.speed, ammo: c.ammo, reload: c.reload,
+        attack: { kind: c.attack.kind, name: c.attack.name, dmg: c.attack.dmg, range: c.attack.range,
+          effect: c.attack.effect || null },
+        super: { kind: c.super.kind, name: c.super.name, desc: c.super.desc, effect: c.super.effect || null },
+        desc: c.desc, unlocked: unlocked.includes(c.id)
       })),
-      unlocked, selected: req.user.fighter || 'ranger', trophies: tr
+      unlocked, selected: req.user.fighter || 'fusion', trophies: tr
     });
-  });
+  };
+  r.get('/capacities', requireAuth, sendCapacities);
+  r.get('/fighters', requireAuth, sendCapacities);          // compat ancien client
 
-  // Sélection du fighter (persistée — utilisée au prochain match).
-  r.post('/fighter', requireAuth, async (req, res) => {
+  // Sélection de la capacité (persistée — utilisée au prochain match).
+  const pickCapacity = async (req, res) => {
     try {
-      const id = String(req.body?.fighter || '');
+      const id = String(req.body?.capacity || req.body?.fighter || '');
       const tr = req.user.trophies || 0;
-      const f = FIGHTERS.find(x => x.id === id);
-      if (!f) return res.status(400).json({ error: 'BAD_FIGHTER' });
-      if (tr < f.trophies) return res.status(403).json({ error: 'FIGHTER_LOCKED', needed: f.trophies });
+      const c = CAPACITIES.find(x => x.id === id);
+      if (!c) return res.status(400).json({ error: 'BAD_CAPACITY' });
+      if (tr < c.trophies) return res.status(403).json({ error: 'CAPACITY_LOCKED', needed: c.trophies });
       await db.query('UPDATE users SET fighter = ? WHERE id = ?', [id, req.user.id]);
-      res.json({ ok: true, fighter: id });
-    } catch (err) { console.error('[fighter]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
-  });
+      res.json({ ok: true, capacity: id });
+    } catch (err) { console.error('[capacity]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  };
+  r.post('/capacity', requireAuth, pickCapacity);
+  r.post('/fighter', requireAuth, pickCapacity);            // compat ancien client
 
   // ---------- Paramètres du joueur (contrôles PC/mobile, sons…) ----------
   r.post('/settings', requireAuth, async (req, res) => {
@@ -119,6 +126,20 @@ export function apiRoutes() {
       await db.query('UPDATE users SET settings = ? WHERE id = ?', [json, req.user.id]);
       res.json({ ok: true });
     } catch (err) { console.error('[settings]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
+  });
+
+  // ================= TEXTURES ADMIN (lecture publique) =================
+  // Les overrides appliqués au boot du client : { key: {tint?, w?, h?, pal?, px?} }
+  r.get('/textures', async (_req, res) => {
+    try {
+      const rows = await db.query('SELECT key, data FROM textures');
+      const out = {};
+      for (const row of rows) {
+        const d = parseJson(row.data, null);
+        if (d && typeof d === 'object') out[row.key] = d;
+      }
+      res.json({ textures: out });
+    } catch (err) { console.error('[textures]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
   });
 
   // ================= BOUTIQUE =================
@@ -265,25 +286,39 @@ export function apiRoutes() {
     } catch (err) { console.error('[news]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
   });
 
-  // ================= AMIS =================
+  // ================= AMIS (v2 : sans doublons, présence, acceptation robuste) =================
   r.get('/friends', requireAuth, async (req, res) => {
     try {
       const me = req.user.id;
-      // Demandes reçues (l'autre a émis vers moi) + émises + amis acceptés
+      // Demandes émises (l'autre doit accepter) + reçues + amis acceptés.
+      // Une paire peut avoir deux lignes (dans les deux sens) → dédupliquée :
+      // le statut « accepted » gagne, sinon la demande reçue prime sur l'émise.
       const rows = await db.query(
         `SELECT u.id, u.uname, f.status, 1 AS mine
          FROM friends f JOIN users u ON u.id = f.friend_id
          WHERE f.user_id = ?
-         UNION
+         UNION ALL
          SELECT u.id, u.uname, f.status, 0 AS mine
          FROM friends f JOIN users u ON u.id = f.user_id
          WHERE f.friend_id = ?`, [me, me]);
-      res.json({
-        friends: rows.map(f => ({
-          id: f.id, uname: f.uname, status: String(f.status),
-          mine: !!Number(f.mine)          // true = demande émise par moi
-        }))
-      });
+      const online = new Set(runtime.onlineUnames ? runtime.onlineUnames() : []);
+      const byId = new Map();
+      for (const f of rows) {
+        const cur = byId.get(f.id);
+        const incoming = !Number(f.mine);
+        const rank = (st) => (st === 'accepted' ? 2 : incoming ? 1 : 0);
+        if (!cur) {
+          byId.set(f.id, { id: f.id, uname: f.uname, status: String(f.status),
+            mine: !incoming, online: online.has(f.uname) });
+        } else {
+          if (rank(String(f.status)) > rank(cur.status)) {
+            cur.status = String(f.status);
+            cur.mine = cur.status === 'accepted' ? cur.mine : !incoming;
+          }
+          cur.online = online.has(cur.uname);
+        }
+      }
+      res.json({ friends: [...byId.values()] });
     } catch (err) { console.error('[friends]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
   });
 
@@ -300,11 +335,12 @@ export function apiRoutes() {
       if (existing.some(f => f.status === 'accepted')) return res.status(409).json({ error: 'ALREADY_FRIENDS' });
       const incoming = existing.find(f => f.user_id === target.id && f.friend_id === req.user.id);
       if (incoming) {
-        // Demande croisée → acceptation directe
+        // Demande croisée → acceptation directe (deux lignes à « accepted »)
         await db.query("UPDATE friends SET status = 'accepted' WHERE user_id = ? AND friend_id = ?",
           [target.id, req.user.id]);
-        await db.query("UPDATE friends SET status = 'accepted' WHERE user_id = ? AND friend_id = ?",
-          [req.user.id, target.id]);
+        await db.query(`INSERT INTO friends (user_id, friend_id, status, created_at)
+          VALUES (?,?, 'accepted', ?) ON CONFLICT (user_id, friend_id)
+          DO UPDATE SET status = 'accepted'`, [req.user.id, target.id, now()]);
         return res.json({ ok: true, status: 'accepted' });
       }
       if (existing.length) return res.status(409).json({ error: 'PENDING' });
@@ -321,7 +357,10 @@ export function apiRoutes() {
         "SELECT * FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'", [fid, req.user.id]);
       if (!rows.length) return res.status(404).json({ error: 'NOT_FOUND' });
       await db.query("UPDATE friends SET status = 'accepted' WHERE user_id = ? AND friend_id = ?", [fid, req.user.id]);
-      await db.query("UPDATE friends SET status = 'accepted' WHERE user_id = ? AND friend_id = ?", [req.user.id, fid]);
+      // Crée (ou met à jour) la ligne inverse pour un amitié parfaitement symétrique
+      await db.query(`INSERT INTO friends (user_id, friend_id, status, created_at)
+        VALUES (?,?, 'accepted', ?) ON CONFLICT (user_id, friend_id)
+        DO UPDATE SET status = 'accepted'`, [req.user.id, fid, now()]);
       res.json({ ok: true });
     } catch (err) { console.error('[friends/accept]', err); res.status(500).json({ error: 'SERVER_ERROR' }); }
   });

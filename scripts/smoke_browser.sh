@@ -54,13 +54,13 @@ chk "$(agent-browser eval "!document.getElementById('screen-admin').hidden")" "c
 chk "$(agent-browser eval "document.querySelectorAll('#admin-users .admin-row').length >= 1")" "liste utilisateurs rendue"
 agent-browser screenshot "/tmp/smoke_admin_users_${MODE}.png"
 
-# ---- Onglet fighters : liste + formulaire ----
-agent-browser eval "window.ui.click('atab-fighters')"
+# ---- Onglet capacités : liste + formulaire ----
+agent-browser eval "window.ui.click('atab-caps')"
 agent-browser wait 900
-chk "$(agent-browser eval "document.querySelectorAll('#admin-fighters .fighter-card').length === 6")" "6 fighters listés"
-agent-browser eval "window.ui.qs(\"#admin-fighters [data-act='new']\")"
+chk "$(agent-browser eval "document.querySelectorAll('#admin-caps .fighter-card').length === 6")" "6 capacités listées"
+agent-browser eval "window.ui.qs(\"#admin-caps [data-act='new']\")"
 agent-browser wait 700
-chk "$(agent-browser eval "!!document.getElementById('af-form')")" "formulaire nouveau fighter ouvert"
+chk "$(agent-browser eval "!!document.getElementById('af-form')")" "formulaire nouvelle capacité ouvert"
 agent-browser screenshot "/tmp/smoke_admin_form_${MODE}.png"
 agent-browser eval "window.ui.qs(\"#af-form [data-act='cancel']\")"
 agent-browser wait 500
@@ -118,11 +118,11 @@ agent-browser eval "window.ui.click('btn-admin-back')"
 agent-browser wait 700
 chk "$(agent-browser eval "!document.getElementById('screen-main').hidden")" "RETOUR → menu principal"
 
-# ---- JOUER : file d'attente + sélection fighter ----
+# ---- JOUER : file d'attente + sélection capacité ----
 agent-browser eval "window.ui.click('btn-play')"
 agent-browser wait 1200
-chk "$(agent-browser eval "!document.getElementById('screen-queue').hidden")" "file d'attente + sélection fighter (avant départ)"
-chk "$(agent-browser eval "document.querySelectorAll('#queue-fighters .fighter-mini:not(.locked)').length === 1")" "1 fighter débloqué à 0 trophée"
+chk "$(agent-browser eval "!document.getElementById('screen-queue').hidden")" "file d'attente + sélection capacité (avant départ)"
+chk "$(agent-browser eval "document.querySelectorAll('#queue-caps .fighter-mini:not(.locked)').length === 1")" "1 capacité débloquée à 0 trophée"
 agent-browser screenshot "/tmp/smoke_queue_${MODE}.png"
 agent-browser eval "window.ui.click('btn-cancel-queue')"
 agent-browser wait 500

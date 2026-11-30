@@ -1,20 +1,20 @@
-// server/game/Match.js — Simulation autoritaire d'un match (façon BrawlStars).
-// MODES : Survie SOLO / DUO / TRIO (zone de radium, à terre → revive en 5 s),
-// DM / TDM (réapparition, victoire au score de kills), DUEL 1v1 (3 manches,
-// grande carte, loot : armes améliorées + grenades fumigène/flash/glue/feu)
-// et CACHE-CACHE (le chercheur a X tirs pour trouver le joueur caché parmi
-// les bots ; il peut se transformer en bot un instant).
-// Chaque combattant a son fighter unique : attaque (tir / pompe / lob / mêlée /
-// dards) avec EFFETS SPÉCIAUX (poison, brûlure, ralenti, étourdi) et super.
+// server/game/Match.js — Simulation autoritaire d'un match OXIDE v2.
+// MODES : 1v1 / 2v2 / 3v3 / 4v4 (+ variantes GRENADES ONLY) — DEUX équipes,
+// la dernière debout gagne. SECONDE VIE partout : la 1re « mort » met À TERRE
+// (accroupi 5 s) ; touché pendant le compte à rebours = élimination, sinon
+// relevé avec 40 % de PV. Zone d'oxyde qui se referme dans tous les modes.
+// Chaque unité porte une CAPACITÉ (capacities.js) qui peut tout modifier :
+// attaque (tir / pompe / lob / mêlée / dards) avec EFFETS SPÉCIAUX (poison,
+// brûlure, ralenti, étourdi) et super. LOOT au sol (armes + grenades) sauf en
+// GRENADES ONLY : là, le bouton TIR lance des grenades inépuisables.
 // SYSTÈME DE MEMBRES : chaque quart de vie perdu coûte un bras (attaque moins
-// rapide et moins loin) ou une jambe (déplacement ralenti) — sans jambes on ne
-// bouge plus, sans bras on ne frappe qu'au corps à corps.
+// rapide et moins loin) ou une jambe (déplacement ralenti).
 // Buissons façon BrawlStars : chaque joueur ne reçoit que ce qu'il VOIT
 // (snapshot filtré par destinataire — buissons + fumigènes + aveuglement).
 // Emotes et tags au sol diffusés en events. 30 Hz, snapshots JSON compacts 15 Hz.
 
-import { CFG, MODES, DOWNED_MODES, TEAM_COLORS, LOOT_KINDS, LOOT_WEIGHTS } from './const.js';
-import { FIGHTERS, fighterById, trophiesForRank } from './fighters.js';
+import { CFG, MODES, TEAM_COLORS, LOOT_KINDS, LOOT_WEIGHTS } from './const.js';
+import { CAPACITIES, capacityById, trophiesForRank } from './capacities.js';
 import { buildDefaultMap, activateMap, moveCircle, pointInBush, rayWall, losClear, blockedAt } from './map.js';
 import { Bots } from './Bots.js';
 
@@ -32,9 +32,8 @@ const GUN_IDX = { rapid: 1, heavy: 2, reach: 3 };
 export const FL = {
   BUSH: 1, DEAD: 2, READY: 4, POISON: 16, LEAP: 32, DASH: 64,
   BURN: 128, SLOW: 256, STUN: 512,
-  DOWNED: 1024,     // à terre (showdown) : survis 5 s ou tu meurs
-  BLIND: 2048,      // aveuglé (grenade flash)
-  DISG: 4096        // chercheur transformé en bot (cache-cache)
+  DOWNED: 1024,     // à terre (seconde vie) : survis 5 s ou tu meurs
+  BLIND: 2048       // aveuglé (grenade flash)
 };
 
 const GREN_TYPES = ['smoke', 'flash', 'glue', 'fire'];
@@ -50,11 +49,11 @@ function weightedKind() {
 }
 
 export class Match {
-  /** humans : [{userId, uname, human, isBot:false, fighter, party (id d'équipe
+  /** humans : [{userId, uname, human, isBot:false, cap, party (id d'équipe
    *  entre amis ou null), skin, tag, emotes}] — mapDef : carte validée. */
-  constructor(id, humans, mapDef = null, mode = 'solo') {
+  constructor(id, humans, mapDef = null, mode = '1v1') {
     this.id = id;
-    this.mode = MODES[mode] ? mode : 'solo';
+    this.mode = MODES[mode] ? mode : '1v1';
     this.M = MODES[this.mode];
     this.state = 'play';
     this.time = 0;
@@ -76,54 +75,52 @@ export class Match {
     this.tickNo = 0;
     this.zoneAcc = new Map();
     this.fireAcc = new Map();
-    this.teamScores = [0, 0];          // TDM : kills par équipe (2 équipes max)
+    this.teamScores = [0, 0];          // éliminations par équipe (0 = bleu, 1 = rouille)
 
-    // Grenades (fumigènes / feux actifs) + loot du duel
+    // Grenades (fumigènes / feux actifs) + loot au sol
     this.smokes = [];
     this.fires = [];
     this.loot = [];
 
-    // DUEL 1v1 : manches
-    this.roundWins = [0, 0];
-    this.round = 1;
-    this.roundT = 0;
-    this.roundPause = 0;
-    this.forcedWinnerId = 0;
-
     this.buildTeams(humans);
-    if (this.mode === 'prophunt') this.setupProphunt(humans);
-    if (this.mode === 'duel') this.spawnLoot();
+    if (!this.M.grenOnly) this.spawnLoot();
   }
 
-  /** Répartit humains (amis regroupés) + bots en équipes selon le mode. */
+  /** Répartit humains (amis regroupés) + bots en DEUX équipes équilibrées.
+   *  Les parties (friends) restent ensemble ; les bots complètent chaque côté. */
   buildTeams(humans) {
     const M = this.M;
-    const teamCount = Math.max(Math.ceil(M.count / M.teamSize), Math.ceil(humans.length / M.teamSize));
-    const teams = Array.from({ length: teamCount }, () => []);
+    const base = M.teamSize;
+    // Taille par équipe : au moins base, agrandie si plus d'humains que prévu
+    const perTeam = Math.max(base, Math.ceil(humans.length / 2));
 
-    // 1) Les amis (party) forment une équipe
+    const teams = [[], []];
+    const emptier = () => teams[0].length <= teams[1].length ? 0 : 1;
+    const place = (h) => teams[emptier()].push(h);
+
+    // 1) Les amis (party) forment un bloc, posé dans l'équipe la plus vide
     const singles = [];
-    let ti = 0;
     if (M.teamSize > 1) {
       const parties = new Map();
       for (const h of humans) {
         if (h.party) {
           if (!parties.has(h.party)) parties.set(h.party, []);
-          const g = parties.get(h.party);
-          (g.length < M.teamSize ? g : singles).push(h);
+          parties.get(h.party).push(h);
         } else singles.push(h);
       }
-      for (const [, members] of parties) { teams[ti++] = members; }
+      for (const [, members] of parties) {
+        const t = emptier();
+        const fit = Math.min(members.length, Math.max(0, perTeam - teams[t].length));
+        teams[t].push(...members.slice(0, fit));
+        for (const h of members.slice(fit)) place(h);      // débordement individuel
+      }
     } else {
-      // solo / dm / duel / prophunt : chaque humain seul dans son équipe
-      for (const h of humans) teams[ti++] = [h];
+      singles.push(...humans);
     }
+    // 2) Humains sans équipe : l'un après l'autre dans l'équipe la plus vide
+    for (const h of singles) place(h);
 
-    // 2) Les autres humains : chacun dans une équipe nouvelle (avec des bots en
-    //    teammate — jamais forcé avec un inconnu)
-    for (const h of singles) { if (ti < teamCount) teams[ti++] = [h]; else teams[teams.length - 1].push(h); }
-
-    // 3) Bots : complète les équipes avec humains, puis équipes de bots
+    // 3) Bots : complète chaque équipe jusqu'à perTeam
     const specs = [];
     let colorIdx = 0, spawnIdx = 0;
     const pushUnit = (spec, team) => {
@@ -131,62 +128,28 @@ export class Match {
       colorIdx++;
     };
     const nextBot = () => ({ userId: null, uname: '', isBot: true, human: null,
-      fighter: FIGHTERS[Math.floor(Math.random() * FIGHTERS.length)].id });
-    for (const members of teams) {
-      for (const h of members) pushUnit(h, teams.indexOf(members));
-      for (let k = members.length; k < M.teamSize; k++) pushUnit(nextBot(), teams.indexOf(members));
-    }
-    while (specs.length < M.count) {
-      const team = teams.length;
-      teams.push([]);
-      for (let k = 0; k < M.teamSize; k++) pushUnit(nextBot(), team);
+      cap: CAPACITIES[Math.floor(Math.random() * CAPACITIES.length)].id });
+    for (let t = 0; t < 2; t++) {
+      for (const h of teams[t]) pushUnit(h, t);
+      for (let k = teams[t].length; k < perTeam; k++) pushUnit(nextBot(), t);
     }
 
     // Les spawns sont contigus par équipe → les équipiers apparaissent ensemble
     for (const spec of specs) this.addUnit(spec, spec.spawn);
   }
 
-  /** CACHE-CACHE : un chercheur, un joueur caché, des bots « props »
-   *  indiscernables (même fighter, même couleur, même skin côté client). */
-  setupProphunt(humans) {
-    const F = FIGHTERS[Math.floor(Math.random() * FIGHTERS.length)];
-    for (const u of this.units) {
-      u.role = 'prop';
-      u.fighter = F.id; u.F = F; u.colorIdx = 0;
-      u.bot && (u.bot.aimErr = CFG.BOT_DIFFICULTY.aimError * (0.75 + Math.random() * 0.8));
-    }
-    const hum = this.units.filter(u => !u.isBot);
-    let seeker, hider;
-    if (hum.length >= 2) {
-      const shuffled = hum.slice().sort(() => Math.random() - 0.5);
-      seeker = shuffled[0]; hider = shuffled[1];
-      for (let i = 2; i < shuffled.length; i++) shuffled[i].role = 'prop';
-    } else if (hum.length === 1) {
-      hider = hum[0];
-      seeker = this.units.find(u => u.isBot) || hum[0];
-    } else {
-      seeker = this.units[0];
-      hider = this.units[1] || this.units[0];
-    }
-    seeker.role = 'seeker';
-    seeker.shots = this.M.shots || CFG.PROP_SHOTS;
-    seeker.disgT = 0; seeker.disgCd = 0;
-    hider.role = 'hider';
-    this.seekerId = seeker.id;
-    this.hiderId = hider.id;
-  }
-
-  /** DUEL : installe le loot (grenades + armes) sur les spots de la carte. */
+  /** Installe le loot (grenades + armes) sur les spots de la carte. */
   spawnLoot() {
     const spots = (this.mapDef.lootSpots && this.mapDef.lootSpots.length)
-      ? this.mapDef.lootSpots : [[this.cx - 500, this.cy], [this.cx + 500, this.cy]];
+      ? this.mapDef.lootSpots
+      : [[this.cx - 500, this.cy], [this.cx + 500, this.cy], [this.cx, this.cy - 500], [this.cx, this.cy + 500]];
     this.loot = spots.slice(0, CFG.LOOT_MAX).map(([x, y], i) => ({
       id: 1000 + i, x, y, kind: weightedKind()
     }));
   }
 
   addUnit(spec, spawnIdx) {
-    const F = fighterById(spec.fighter || 'ranger');
+    const C = capacityById(spec.cap || 'fusion');
     const sp = this.mapDef.spawns;
     const [x, y] = sp[spawnIdx % sp.length];
     const u = {
@@ -195,31 +158,28 @@ export class Match {
       userId: spec.userId || null,
       human: spec.human || null,
       isBot: !!spec.isBot,
-      fighter: F.id, F,
-      role: '',                            // prophunt : seeker / hider / prop
+      cap: C.id, C,
       team: spec.team || 0,
       colorIdx: spec.colorIdx || 0,
       skin: spec.skin || null, tag: spec.tag || null, emotes: spec.emotes || [],
       x, y, ang: Math.atan2(this.cy - y, this.cx - x),
       vx: 0, vy: 0,
-      hp: F.hp, mhp: F.hp, dmgMult: 1,
-      ammo: F.ammo, ammoT: 0, cd: 0, chg: 0, cubes: 0,
+      hp: C.hp, mhp: C.hp, dmgMult: 1,
+      ammo: C.ammo, ammoT: 0, cd: 0, chg: 0, cubes: 0,
       fx: null,                         // effet en cours {kind, dps, t, from, acc}
       slowT: 0, slowPct: 0, stunT: 0,
       revealT: 0,                       // révélation forcée (tir dans un buisson)
       blindT: 0,                        // aveuglé (grenade flash)
-      safeT: 0,                         // protection au respawn (dm/tdm)
+      safeT: 0,                         // protection après relevage
       respawnT: 0,
       // --- Membres (2 bras + 2 jambes) ---
       arms: 2, legs: 2, limbStage: 0,
-      // --- À terre / revive (showdown) ---
+      // --- À terre / seconde vie ---
       downed: false, downT: 0,
-      // --- Grenades + arme ramassée (duel) ---
+      // --- Grenades + arme ramassée ---
       gren: { smoke: 0, flash: 0, glue: 0, fire: 0 },
       grenSel: 'smoke', grenCd: 0,
       gun: null,                        // {kind:'rapid'|'heavy'|'reach', t}
-      // --- Cache-cache ---
-      shots: 0, disgT: 0, disgCd: 0,
       dash: null, leap: null,
       dead: false, deathT: 0, rank: 0, kills: 0, deaths: 0, dmgDealt: 0, lastDmgT: -99, survivedS: 0,
       inBush: false, moved: false,
@@ -250,14 +210,6 @@ export class Match {
     this.time += dt;
     this.tickNo++;
 
-    // Pause entre deux manches de duel : tout est gelé
-    if (this.roundPause > 0) {
-      this.roundPause -= dt;
-      if (this.roundPause <= 0) this.resetRound();
-      return;
-    }
-    this.roundT += dt;
-
     // 1) IA des bots (tous les 2 ticks suffisent)
     if (this.tickNo % 2 === 0) for (const u of this.units) if (u.isBot && !u.dead && !u.downed) Bots.think(this, u, dt * 2);
 
@@ -269,12 +221,10 @@ export class Match {
       u.slowT = Math.max(0, u.slowT - dt);
       u.blindT = Math.max(0, u.blindT - dt);
       u.grenCd = Math.max(0, u.grenCd - dt);
-      if (u.disgCd > 0) u.disgCd = Math.max(0, u.disgCd - dt);
-      if (u.disgT > 0) { u.disgT -= dt; if (u.disgT <= 0) this.events.push({ e: 'disg', id: u.id, on: 0 }); }
       if (u.gun) { u.gun.t -= dt; if (u.gun.t <= 0) u.gun = null; }
       if (u.downed) {                         // à terre : immobile, compte à rebours
         u.downT -= dt;
-        if (u.downT <= 0) this.revive(u);
+        if (u.downT <= 0.02) this.revive(u);   // epsilon anti-dérive flottante
         continue;
       }
       if (u.leap) { this.stepLeap(u, dt); continue; }
@@ -288,7 +238,7 @@ export class Match {
       const m = Math.hypot(u.in.mx, u.in.my);
       let dx = 0, dy = 0;
       if (m > 0.05 && u.legs > 0) {            // sans jambes : immobile
-        const spd = u.F.speed * this.legMult(u) * (u.slowT > 0 ? (1 - u.slowPct) : 1);   // ralenti + jambes
+        const spd = u.C.speed * this.legMult(u) * (u.slowT > 0 ? (1 - u.slowPct) : 1);   // ralenti + jambes
         const s = Math.min(1, m) * spd * dt / m;
         dx = u.in.mx * s; dy = u.in.my * s;
         const [nx, ny] = moveCircle(u.x, u.y, dx, dy, CFG.UNIT_R);
@@ -305,11 +255,18 @@ export class Match {
       if (u.dead || u.downed) continue;
       if (u.in.ax || u.in.ay) u.ang = Math.atan2(u.in.ay, u.in.ax);
       u.cd = Math.max(0, u.cd - dt);
-      if (u.ammo < u.F.ammo) {
+      if (u.ammo < u.C.ammo) {
         u.ammoT += dt;
-        if (u.ammoT >= u.F.reload) { u.ammo++; u.ammoT = 0; }
+        if (u.ammoT >= u.C.reload) { u.ammo++; u.ammoT = 0; }
       } else u.ammoT = 0;
       if (u.dash || u.leap || u.stunT > 0) continue;   // rien pendant une super de déplacement ni étourdi
+      if (this.M.grenOnly) {
+        // GRENADES ONLY : le bouton TIR lance des grenades (cadence propre)
+        if (u.in.s && u.grenCd <= 0) this.throwGrenade(u, Math.atan2(u.in.ay, u.in.ax), u.in.ad);
+        if (u.in.g && u.chg >= 1) { u.in.g = 0; this.useSuper(u); }
+        else if (u.in.g) u.in.g = 0;
+        continue;
+      }
       if (u.in.s && u.cd <= 0 && u.ammo >= 1) this.fire(u);
       if (u.in.g && u.chg >= 1) { u.in.g = 0; this.useSuper(u); }
       else if (u.in.g) u.in.g = 0;   // consommé même si pas chargée
@@ -318,7 +275,7 @@ export class Match {
     // 4) Balles
     this.updateBullets(dt);
 
-    // 5) Zone de radium (modes survie uniquement)
+    // 5) Zone d'oxyde (tous les modes)
     if (this.M.zone) this.updateZone(dt);
 
     // 6) Fumigènes & feux actifs
@@ -336,64 +293,33 @@ export class Match {
       u.survivedS = this.time;
     }
 
-    // 8) Ramassage des cubes (désactivé en cache-cache : tout le monde doit rester identique)
-    if (this.mode !== 'prophunt') {
-      for (const u of this.units) {
-        if (u.dead || u.downed) continue;
-        for (let i = this.cubes.length - 1; i >= 0; i--) {
-          const c = this.cubes[i];
-          if ((u.x - c.x) ** 2 + (u.y - c.y) ** 2 < CFG.CUBE_PICK_R ** 2) {
-            this.cubes.splice(i, 1);
-            u.mhp += CFG.CUBE_HP; u.hp += CFG.CUBE_HP;
-            u.dmgMult += CFG.CUBE_DMG_PCT;
-            u.cubes++;
-            this.events.push({ e: 'cube', p: u.id, x: c.x, y: c.y });
-          }
+    // 8) Ramassage des cubes
+    for (const u of this.units) {
+      if (u.dead || u.downed) continue;
+      for (let i = this.cubes.length - 1; i >= 0; i--) {
+        const c = this.cubes[i];
+        if ((u.x - c.x) ** 2 + (u.y - c.y) ** 2 < CFG.CUBE_PICK_R ** 2) {
+          this.cubes.splice(i, 1);
+          u.mhp += CFG.CUBE_HP; u.hp += CFG.CUBE_HP;
+          u.dmgMult += CFG.CUBE_DMG_PCT;
+          u.cubes++;
+          this.events.push({ e: 'cube', p: u.id, x: c.x, y: c.y });
         }
       }
     }
 
-    // 9) Ramassage du LOOT (grenades + armes — duel)
-    if (this.mode === 'duel') this.pickLoot();
+    // 9) Ramassage du LOOT (grenades + armes — pas en GRENADES ONLY)
+    if (!this.M.grenOnly) this.pickLoot();
 
-    // 10) À terre : compte à rebours déjà géré au mouvement ; réapparition DM/TDM
-    if (this.M.respawn) {
-      for (const u of this.units) {
-        if (!u.dead || u.respawnT <= 0) continue;
-        u.respawnT -= dt;
-        if (u.respawnT <= 0) this.doRespawn(u);
-      }
-    }
+    // 10) À terre : compte à rebours déjà géré au mouvement
 
-    // 11) Fin de manche / de match
-    if (this.mode === 'duel') {
-      if (this.roundT >= this.M.timeS) this.endRound(null);   // temps écoulé → PV restants
-    } else if (this.mode === 'prophunt') {
-      const seeker = this.unit(this.seekerId);
-      if (seeker && seeker.shots <= 0) return this.winBy('hider', 'PLUS DE TIRS');
-      if (this.time >= this.M.timeS) return this.winBy('hider', 'TEMPS ÉCOULÉ');
-    }
+    // 11) Fin de match
     this.checkEnd();
   }
 
   checkEnd() {
     const alive = this.alive();
-    if (this.mode === 'duel') {
-      // Le duel se termine par les manches (endRound → finish) ; garde-fou temps
-      if (this.time >= (this.M.timeS + 4) * this.M.rounds) this.finish(alive);
-      return;
-    }
-    if (this.mode === 'prophunt') return;      // gagnant forcé (winBy)
-    if (this.M.respawn) {
-      if (this.mode === 'dm') {
-        if (alive.some(u => u.kills >= this.M.killTarget)) return this.finish(alive);
-      } else if (this.mode === 'tdm') {
-        if (this.teamScores[0] >= this.M.killTarget || this.teamScores[1] >= this.M.killTarget) return this.finish(alive);
-      }
-      if (this.time >= this.M.timeS) this.finish(alive);
-    } else {
-      if (alive.length <= 1 || this.time >= this.M.timeS) this.finish(alive);
-    }
+    if (alive.length <= 1 || this.time >= this.M.timeS) this.finish(alive);
   }
 
   /** Les unités vivantes ne se chevauchent plus : écartement doux (2 par 2). */
@@ -460,9 +386,9 @@ export class Match {
     }
   }
 
-  /** Attaque EFFECTIVE : modifiée par les bras restants + l'arme ramassée (duel). */
+  /** Attaque EFFECTIVE : modifiée par les bras restants + l'arme ramassée. */
   effAtk(u) {
-    const A = u.F.attack;
+    const A = u.C.attack;
     // Sans bras : seule une attaque de crise au corps à corps est possible
     if (u.arms === 0 && A.kind !== 'melee') {
       return {
@@ -513,13 +439,10 @@ export class Match {
   }
 
   fire(u) {
+    if (this.M.grenOnly) { this.throwGrenade(u, Math.atan2(u.in.ay, u.in.ax), u.in.ad); return; }
     const A = this.effAtk(u);
     const aim = u.isBot ? Math.atan2(u.in.ay, u.in.ax) : this.assistAim(u);
     if (u.inBush) u.revealT = CFG.BUSH_FIRE_REVEAL;              // tirer depuis un buisson révèle
-    if (this.mode === 'prophunt' && u.role === 'seeker') {
-      if (u.disgT > 0) { u.disgT = 0; this.events.push({ e: 'disg', id: u.id, on: 0 }); }  // tirer casse la transformation
-      u.shots = Math.max(0, u.shots - 1);                        // chaque tir coûte une chance
-    }
     switch (A.kind) {
       case 'melee': this.meleeFire(u, aim, A); return;
       case 'lob': this.lobFire(u, aim, A); break;
@@ -598,14 +521,19 @@ export class Match {
     return false;
   }
 
-  /** Lancer d'une grenade du type sélectionné (message WS {t:'n', ax, ay, ad}). */
+  /** Lancer d'une grenade du type sélectionné (message WS {t:'n', ax, ay, ad}).
+   *  Tous les modes : stock issu du loot. GRENADES ONLY : stock infini. */
   throwGrenade(u, ang, ad) {
     if (this.state === 'end' || u.dead || u.downed || u.stunT > 0 || u.dash || u.leap) return;
-    if (u.grenCd > 0 || this.mode !== 'duel') return;
-    let type = GREN_TYPES.includes(u.grenSel) && u.gren[u.grenSel] > 0 ? u.grenSel : null;
-    if (!type) type = GREN_TYPES.find(t => u.gren[t] > 0) || null;
-    if (!type) return;
-    u.gren[type]--;
+    if (u.grenCd > 0) return;
+    let type = GREN_TYPES.includes(u.grenSel) ? u.grenSel : 'smoke';
+    if (!this.M.grenOnly) {
+      if (!(u.gren[type] > 0)) type = GREN_TYPES.find(t => u.gren[t] > 0) || null;
+      if (!type) return;
+      u.gren[type]--;
+    } else {
+      // Cycle automatique du type si le type courant n'existe pas (infini)
+    }
     u.grenCd = CFG.GRENADE.cd;
     const G = CFG.GRENADE;
     const throwD = Math.max(120, Math.min(G.range, clamp01(ad || 0.55) * G.range * 1.05));
@@ -672,7 +600,6 @@ export class Match {
         if (Math.hypot(u.x - f.x, u.y - f.y) < f.r) {
           u.hp -= f.dps * dt;
           u.lastDmgT = this.time;
-          if (u.arms === 0 && u.legs === 0) { /* déjà amputé au maximum */ }
           this.checkLimbs(u);
           const acc = (this.fireAcc.get(u.id) || 0) + f.dps * dt;
           if (acc >= 60) {
@@ -688,7 +615,7 @@ export class Match {
 
   // ---------------- SUPERS ----------------
   useSuper(u) {
-    const S = u.F.super;
+    const S = u.C.super;
     const aim = u.isBot ? Math.atan2(u.in.ay, u.in.ax) : this.assistAim(u);
     u.chg = 0;
     if (u.inBush) u.revealT = CFG.BUSH_FIRE_REVEAL;
@@ -761,7 +688,7 @@ export class Match {
     u.inBush = pointInBush(u.x, u.y);
     if (p >= 1) {
       u.leap = null;
-      const S = u.F.super;
+      const S = u.C.super;
       this.events.push({ e: 'boom', x: Math.round(u.x), y: Math.round(u.y), r: S.radius });
       for (const t of this.units) {
         if (t.dead || t === u || (this.M.teamSize > 1 && t.team === u.team)) continue;
@@ -809,7 +736,7 @@ export class Match {
   // ---------------- EFFETS SPÉCIAUX (poison / brûlure / ralenti / étourdi) ----------------
   applyEffect(victim, eff, attacker) {
     if (!eff || victim.dead || this.state === 'end') return;
-    if (victim.safeT > 0) return;                       // protégé au respawn
+    if (victim.safeT > 0) return;                       // protégé après relevage
     if (eff.kind === 'poison' || eff.kind === 'burn') {
       const cur = victim.fx;
       if (cur && cur.kind === eff.kind && cur.t > 0) {  // rafraîchit, garde le plus fort
@@ -840,7 +767,7 @@ export class Match {
       if (amount > 0) {
         if (from) {
           from.dmgDealt += Math.min(amount, u.hp + amount);
-          from.chg = Math.min(1, from.chg + amount / from.F.super.charge);
+          from.chg = Math.min(1, from.chg + amount / from.C.super.charge);
         }
         this.events.push({ e: 'hit', x: Math.round(u.x), y: Math.round(u.y), d: amount,
           v: u.id, k: from ? from.id : 0, p: P.kind === 'poison' ? 1 : 2 });
@@ -872,15 +799,14 @@ export class Match {
   }
 
   hitCrate(c, dmg, attacker) {
-    if (this.mode === 'prophunt') return;              // cache-cache : caisses décoratives
     c.hp -= dmg;
     if (c.hp <= 0) {
       this.events.push({ e: 'crate', id: c.id, x: c.x, y: c.y });
       for (let i = 0; i < c.cubes; i++) {
         this.cubes.push({ x: c.x + rnd(28), y: c.y + rnd(28) });
       }
-      // Une caisse du duel peut lâcher du loot bonus
-      if (this.mode === 'duel' && Math.random() < 0.35 && this.loot.length < CFG.LOOT_MAX + 4) {
+      // Une caisse détruite peut lâcher du loot bonus (pas en GRENADES ONLY)
+      if (!this.M.grenOnly && Math.random() < 0.25 && this.loot.length < CFG.LOOT_MAX + 4) {
         this.loot.push({ id: this.nextId++, x: c.x + rnd(30), y: c.y + rnd(30), kind: weightedKind() });
       }
     } else {
@@ -900,7 +826,7 @@ export class Match {
         b.y += Math.sin(b.ang) * sub;
         b.left -= sub;
 
-        // Les grenades lobées (et les grenades loot) passent au-dessus de tout
+        // Les grenades lobées passent au-dessus de tout
         if (b.kind !== 'lob') {
           const wd = rayWall(b.x, b.y, b.ang, sub + 4);
           if (wd < sub + 2) {
@@ -957,15 +883,15 @@ export class Match {
 
   damage(victim, amount, attacker) {
     if (victim.dead || amount <= 0 || this.state === 'end') return;
-    if (victim.safeT > 0) return;                       // protection de respawn (dm/tdm)
-    // Jamais de dégâts entre camarades (duo/trio/tdm)
+    if (victim.safeT > 0) return;                       // protection après relevage
+    // Jamais de dégâts entre camarades
     if (attacker && attacker !== victim && this.M.teamSize > 1 && attacker.team === victim.team) return;
     victim.hp -= amount;
     victim.lastDmgT = this.time;
     if (attacker && attacker !== victim && !attacker.dead) {
       victim.lastHitBy = attacker.id;
       attacker.dmgDealt += Math.min(amount, victim.hp + amount);
-      attacker.chg = Math.min(1, attacker.chg + amount / attacker.F.super.charge);
+      attacker.chg = Math.min(1, attacker.chg + amount / attacker.C.super.charge);
     }
     this.events.push({ e: 'hit', x: Math.round(victim.x), y: Math.round(victim.y), d: amount,
       v: victim.id, k: attacker ? attacker.id : 0 });
@@ -973,21 +899,10 @@ export class Match {
     else this.checkLimbs(victim);
   }
 
-  /** Cache-cache : le gagnant est forcé (chercheur a trouvé / plus de tirs / temps). */
-  winBy(side, reason = '') {
-    if (this.state === 'end') return;
-    const wid = side === 'seeker' ? this.seekerId : this.hiderId;
-    this.forcedWinnerId = wid;
-    const w = this.unit(wid);
-    this.events.push({ e: 'phwin', side, r: reason, id: wid,
-      x: w ? Math.round(w.x) : 0, y: w ? Math.round(w.y) : 0 });
-    this.finish(this.alive());
-  }
-
   kill(victim, attacker) {
     if (victim.dead) return;
-    // SHOWDOWN (solo/duo/trio) : 1re « mort » → À TERRE (5 s pour être relevé)
-    if (DOWNED_MODES.includes(this.mode) && !victim.downed) {
+    // SECONDE VIE : 1re « mort » → À TERRE (5 s pour être relevé)
+    if (!victim.downed) {
       victim.downed = true;
       victim.downT = CFG.DOWN_TIME_S;
       victim.hp = 1;
@@ -1011,16 +926,10 @@ export class Match {
     victim.cubes = 0;
     if (attacker && attacker !== victim && !attacker.dead) {
       attacker.kills++;
-      if (this.mode === 'tdm') this.teamScores[Math.min(1, attacker.team)]++;
+      this.teamScores[Math.min(1, attacker.team)]++;
     }
     this.events.push({ e: 'kill', k: attacker ? attacker.id : 0, v: victim.id,
       x: Math.round(victim.x), y: Math.round(victim.y) });
-    if (this.M.respawn) victim.respawnT = CFG.RESPAWN_S;
-    else if (this.mode === 'duel') this.endRound(this.units.find(u => !u.dead && !u.downed) || null);
-    else if (this.mode === 'prophunt') {
-      if (victim.id === this.hiderId) this.winBy('seeker', 'CACHÉ TROUVÉ');
-      else if (victim.id === this.seekerId) this.winBy('hider', 'CHERCHEUR ÉLIMINÉ');
-    }
   }
 
   /** Relevage : le joueur à terre a survécu 5 s sans être touché. */
@@ -1033,34 +942,15 @@ export class Match {
     this.events.push({ e: 'revive', id: u.id, x: Math.round(u.x), y: Math.round(u.y) });
   }
 
-  /** Réapparition DM/TDM : spawn le plus loin des ennemis + 1,5 s de protection. */
-  doRespawn(u) {
-    const enemies = this.units.filter(x => !x.dead && x.team !== u.team);
-    let best = this.mapDef.spawns[0], bestScore = -1;
-    for (const [sx, sy] of this.mapDef.spawns) {
-      let score = Infinity;
-      for (const e of enemies) score = Math.min(score, Math.hypot(e.x - sx, e.y - sy));
-      if (!enemies.length) score = Math.random() * 100;
-      if (score > bestScore) { bestScore = score; best = [sx, sy]; }
-    }
-    u.x = best[0]; u.y = best[1];
-    u.hp = u.mhp; u.ammo = u.F.ammo; u.cd = 0;
-    u.fx = null; u.slowT = 0; u.stunT = 0;
-    u.dash = null; u.leap = null;
-    u.arms = 2; u.legs = 2; u.limbStage = 0;      // membres récupérés au respawn
-    u.blindT = 0; u.gun = null; u.downed = false; u.downT = 0;
-    u.dead = false; u.respawnT = 0; u.safeT = 1.5;
-    u.ang = Math.atan2(this.cy - u.y, this.cx - u.x);
-    u.inBush = pointInBush(u.x, u.y);
-    this.events.push({ e: 'respawn', id: u.id, x: Math.round(u.x), y: Math.round(u.y) });
-  }
-
   updateZone(dt) {
     const z = this.zone;
     if (this.time > CFG.ZONE_START_S) {
       z.st = 1;
       z.r = Math.max(CFG.ZONE_MIN_R, z.r0 - (this.time - CFG.ZONE_START_S) * CFG.ZONE_SHRINK);
     }
+    // Avant l'ouverture (compte à rebours), la zone n'inflige AUCUN dégât :
+    // tout le monde peut se positionner. Les dégâts commencent à la fermeture.
+    if (z.st !== 1) return;
     const prog = Math.max(0, Math.min(1, (z.r0 - z.r) / (z.r0 - CFG.ZONE_MIN_R)));
     const dps = CFG.ZONE_DPS0 + (CFG.ZONE_DPS1 - CFG.ZONE_DPS0) * prog;
     for (const u of this.units) {
@@ -1078,7 +968,7 @@ export class Match {
     }
   }
 
-  // ---------------- DUEL 1v1 (3 manches) ----------------
+  // ---------------- LOOT ----------------
   pickLoot() {
     for (const u of this.units) {
       if (u.dead || u.downed) continue;
@@ -1099,53 +989,6 @@ export class Match {
     }
   }
 
-  /** Fin de manche : victoire au KO, sinon aux PV restants au temps. */
-  endRound(winnerUnit) {
-    if (this.state === 'end' || this.roundPause > 0) return;
-    let w = winnerUnit;
-    if (!w) {
-      const live = this.units.filter(u => !u.dead && !u.downed);
-      if (live.length === 1) w = live[0];
-      else if (live.length === 2) {
-        w = (live[0].hp / live[0].mhp) >= (live[1].hp / live[1].mhp) ? live[0] : live[1];
-      }
-    }
-    if (w && w.team < 2) this.roundWins[Math.min(1, w.team)]++;
-    this.events.push({ e: 'round', n: this.round, w: w ? w.id : 0, s: [...this.roundWins] });
-    this.bullets = [];
-    const alive = this.alive();
-    if (this.roundWins[0] >= Math.ceil(this.M.rounds / 2) ||
-        this.roundWins[1] >= Math.ceil(this.M.rounds / 2)) {
-      this.finish(alive);
-      return;
-    }
-    // Manche suivante : gel bref puis reset
-    this.round++;
-    this.roundT = 0;
-    this.roundPause = 2.6;
-    for (const u of this.units) { u.stunT = 2.6; u.in.s = 0; u.in.g = 0; }
-  }
-
-  /** Nouvelle manche : positions, PV, membres et loot remis à neuf. */
-  resetRound() {
-    const sp = this.mapDef.spawns;
-    let i = 0;
-    for (const u of this.units) {
-      const [x, y] = sp[(i++ * 5) % sp.length];    // spawns opposés
-      u.x = x; u.y = y;
-      u.hp = u.mhp; u.ammo = u.F.ammo; u.cd = 0; u.ammoT = 0;
-      u.arms = 2; u.legs = 2; u.limbStage = 0;
-      u.fx = null; u.slowT = 0; u.stunT = 0; u.blindT = 0;
-      u.dead = false; u.downed = false; u.downT = 0; u.safeT = 0.5;
-      u.dash = null; u.leap = null; u.gun = null; u.grenCd = 0;
-      u.ang = Math.atan2(this.cy - y, this.cx - x);
-      u.inBush = pointInBush(x, y);
-      u.revealT = 0;
-    }
-    this.spawnLoot();
-    this.events.push({ e: 'roundgo', n: this.round, s: [...this.roundWins] });
-  }
-
   // ---------------- EMOTES & TAGS ----------------
   pushEmote(u, i) {
     if (this.state === 'end') return;
@@ -1164,73 +1007,36 @@ export class Match {
     this.events.push({ e: 'tag', p: u.id, x: Math.round(u.x), y: Math.round(u.y) });
   }
 
-  /** Cache-cache : transformation du chercheur en bot (pouvoir spécial). */
-  disguise(u) {
-    if (this.mode !== 'prophunt' || u.role !== 'seeker' || this.state === 'end') return;
-    if (u.disgCd > 0 || u.dead || u.downed) return;
-    u.disgT = CFG.DISG_T;
-    u.disgCd = CFG.DISG_T + CFG.DISG_CD;
-    this.events.push({ e: 'disg', id: u.id, on: 1 });
-  }
-
   // ---------------- FIN DE MATCH ----------------
   finish(alive) {
     this.state = 'end';
     this.endT = this.time;
+    // Rang PAR ÉQUIPE : la (les) équipe(s) avec des membres debout gagnent ;
+    // à égalité de temps écoulé, le plus de PV totaux l'emporte.
     const byTeam = new Map();
     for (const u of this.units) {
       if (!byTeam.has(u.team)) byTeam.set(u.team, []);
       byTeam.get(u.team).push(u);
     }
-    const order = [];
-    if (this.forcedWinnerId) {
-      // Cache-cache : le gagnant imposé est 1er, le reste par kills
-      const win = this.units.filter(u => u.id === this.forcedWinnerId);
-      const rest = this.units.filter(u => u.id !== this.forcedWinnerId)
-        .sort((a, b) => b.kills - a.kills || b.dmgDealt - a.dmgDealt);
-      order.push(...win, ...rest);
-      order.forEach((u, i) => { u.rank = i + 1; });
-    } else if (this.mode === 'duel') {
-      // Duel : classement par manches gagnées puis kills
-      order.push(...this.units.slice().sort((a, b) =>
-        (this.roundWins[Math.min(1, b.team)] - this.roundWins[Math.min(1, a.team)]) ||
-        b.kills - a.kills || b.dmgDealt - a.dmgDealt));
-      order.forEach((u, i) => { u.rank = i + 1; });
-    } else if (this.M.respawn) {
-      // DM : classement par kills · TDM : l'équipe gagnante d'abord
-      if (this.mode === 'dm') {
-        order.push(...this.units.slice().sort((a, b) =>
-          b.kills - a.kills || a.deaths - b.deaths || b.dmgDealt - a.dmgDealt));
-      } else {
-        const t0 = this.teamScores[0], t1 = this.teamScores[1];
-        const winTeam = t1 > t0 ? 1 : 0;
-        const win = this.units.filter(u => u.team === winTeam).sort((a, b) => b.kills - a.kills);
-        const lose = this.units.filter(u => u.team !== winTeam).sort((a, b) => b.kills - a.kills);
-        order.push(...win, ...lose);
-      }
-      order.forEach((u, i) => { u.rank = i + 1; });
-    } else {
-      // Survie : rang PAR ÉQUIPE (duo/trio : les équipiers partagent le rang)
-      const infos = [...byTeam.entries()].map(([ti, mem]) => ({
-        ti, mem,
-        alive: mem.some(u => !u.dead),
-        lastDeath: Math.max(0, ...mem.map(u => u.deathT || 0)),
-        hp: mem.reduce((s, u) => s + u.hp, 0)
-      }));
-      infos.sort((a, b) =>
-        (b.alive ? 1 : 0) - (a.alive ? 1 : 0) ||
-        (!a.alive && !b.alive ? b.lastDeath - a.lastDeath : 0) ||
-        b.hp - a.hp);
-      infos.forEach((info, i) => { for (const u of info.mem) u.rank = i + 1; });
-      order.push(...this.units.slice().sort((a, b) => a.rank - b.rank || b.kills - a.kills));
-    }
+    const infos = [...byTeam.entries()].map(([ti, mem]) => ({
+      ti, mem,
+      alive: mem.filter(u => !u.dead).length,
+      hp: mem.reduce((s, u) => s + Math.max(0, u.hp), 0)
+    }));
+    infos.sort((a, b) => b.alive - a.alive || b.hp - a.hp);
+    infos.forEach((info, i) => { for (const u of info.mem) u.rank = i + 1; });
+    const order = this.units.slice().sort((a, b) => a.rank - b.rank || b.kills - a.kills || b.dmgDealt - a.dmgDealt);
     const winner = order[0];
     this.results = {
       mode: this.mode,
       winnerId: winner ? winner.id : 0,
-      rounds: this.mode === 'duel' ? [...this.roundWins] : undefined,
+      teams: infos.map(info => ({
+        team: info.ti, rank: info.mem[0] ? info.mem[0].rank : 0,
+        alive: info.alive, kills: this.teamScores[Math.min(1, info.ti)] || 0,
+        unames: info.mem.map(u => u.uname)
+      })),
       ranking: order.map(u => ({
-        id: u.id, userId: u.userId, uname: u.uname, bot: u.isBot, fighter: u.fighter,
+        id: u.id, userId: u.userId, uname: u.uname, bot: u.isBot, cap: u.cap,
         team: u.team, rank: u.rank, kills: u.kills, deaths: u.deaths,
         cubes: u.cubes, dmg: Math.round(u.dmgDealt), survived: Math.round(u.survivedS)
       }))
@@ -1253,13 +1059,16 @@ export class Match {
   takeEvents() { const e = this.events; this.events = []; return e; }
 
   /** viewer : unité du destinataire (ou celle qu'il regarde en spectateur).
-   *  evs : events déjà consommés par takeEvents() — partagés entre destins. */
-  snapshotFor(viewer, evs = null) {
-    const blinded = viewer && viewer.blindT > 0;
+   *  evs : events déjà consommés par takeEvents() — partagés entre destins.
+   *  spectating : true si le destinataire est éliminé (vision omnisciente). */
+  snapshotFor(viewer, evs = null, spectating = false) {
+    const blinded = viewer && viewer.blindT > 0 && !viewer.dead;
+    // Spectateur éliminé : vision OMNISCIENTE (il regarde la partie, pas le brouillard)
+    const omni = !viewer || viewer.dead || spectating;
     const p = [];
     for (const u of this.units) {
       if (u.dead) continue;                                  // jamais de morts dans les lignes
-      if (viewer && !this.visibleTo(viewer, u)) continue;    // caché (buisson / fumigène)
+      if (!omni && viewer && !this.visibleTo(viewer, u)) continue;   // caché (buisson / fumigène)
       if (blinded && viewer !== u && !(this.M.teamSize > 1 && u.team === viewer.team)) {
         continue;                                            // aveuglé : ne voit presque rien
       }
@@ -1268,8 +1077,7 @@ export class Match {
         (u.fx && u.fx.kind === 'burn' && u.fx.t > 0 ? FL.BURN : 0) |
         (u.slowT > 0 ? FL.SLOW : 0) | (u.stunT > 0 ? FL.STUN : 0) |
         (u.leap ? FL.LEAP : 0) | (u.dash ? FL.DASH : 0) |
-        (u.downed ? FL.DOWNED : 0) | (u.blindT > 0 ? FL.BLIND : 0) |
-        (u.disgT > 0 ? FL.DISG : 0);
+        (u.downed ? FL.DOWNED : 0) | (u.blindT > 0 ? FL.BLIND : 0);
       p.push([
         u.id,
         Math.round(u.x), Math.round(u.y),
@@ -1281,7 +1089,8 @@ export class Match {
         u.ammo, Math.round(u.cd * 100), Math.round(u.ammoT * 100),
         u.kills, u.team,
         u.arms * 4 + u.legs,                  // [14] membres (bras×4 + jambes)
-        u.gun ? (GUN_IDX[u.gun.kind] || 0) : 0  // [15] arme ramassée (duel)
+        u.gun ? (GUN_IDX[u.gun.kind] || 0) : 0, // [15] arme ramassée
+        u.downed ? Math.ceil(u.downT * 10) / 10 : 0 // [16] chrono à terre
       ]);
     }
     const b = this.bullets.map(x => [x.id, Math.round(x.x), Math.round(x.y),
@@ -1294,43 +1103,30 @@ export class Match {
     const fr = this.fires.map(f => [Math.round(f.x), Math.round(f.y), Math.round(f.r), Math.ceil(f.t)]);
 
     const aliveCount = this.alive().length;
-    const teamsAlive = this.M.teamSize > 1 && !this.M.respawn
-      ? new Set(this.alive().map(u => u.team)).size : undefined;
+    const teamsAlive = new Set(this.alive().map(u => u.team)).size;
+    // Score = éliminations par équipe, du point de vue du destinataire
     let sc;
-    if (this.mode === 'duel' && viewer) {
+    if (viewer) {
       const my = Math.min(1, Math.max(0, viewer.team));
-      sc = my === 0 ? [...this.roundWins] : [this.roundWins[1], this.roundWins[0]];
-    } else if (this.mode === 'dm' && viewer) {
-      const top = Math.max(0, ...this.units.filter(u => u !== viewer).map(u => u.kills));
-      sc = [viewer.kills, Math.max(top, viewer.kills)];
-    } else if (this.mode === 'tdm' && viewer) {
-      const my = Math.min(1, viewer.team);
       sc = my === 0 ? [this.teamScores[0], this.teamScores[1]] : [this.teamScores[1], this.teamScores[0]];
     }
     const snap = {
       t: 'st', tk: this.tickNo,
       z: [this.cx, this.cy, Math.round(this.zone.r), this.zone.st],
-      al: aliveCount, p, b, cr, cb, ev: this.events
+      al: aliveCount, ta: teamsAlive, p, b, cr, cb
     };
-    if (teamsAlive !== undefined) snap.ta = teamsAlive;
     if (sc) snap.sc = sc;
-    if (this.mode === 'duel') snap.rn = this.round;
     if (this.loot.length) snap.lw = lw;
     if (this.smokes.length) snap.sm = sm;
     if (this.fires.length) snap.fr = fr;
     if (viewer) {
-      if (viewer.dead && viewer.respawnT > 0) snap.rs = Math.ceil(viewer.respawnT * 10) / 10;
       if (viewer.downed) snap.dw = Math.ceil(viewer.downT * 10) / 10;
       if (viewer.blindT > 0) snap.bl = Math.ceil(viewer.blindT * 10) / 10;
-      if (this.mode === 'duel') {
-        snap.gr = [GREN_IDX[viewer.grenSel] || 1, viewer.gren.smoke, viewer.gren.flash,
-          viewer.gren.glue, viewer.gren.fire];
-        if (viewer.gun) snap.gw = [GUN_IDX[viewer.gun.kind], Math.ceil(viewer.gun.t)];
-      }
-      if (this.mode === 'prophunt' && viewer.role === 'seeker') {
-        snap.sh = viewer.shots;
-        if (viewer.disgCd > 0) snap.dc = Math.ceil(viewer.disgCd * 10) / 10;
-      }
+      // Grenades : stock réel, ou [-1 → ∞] en GRENADES ONLY
+      snap.gr = this.M.grenOnly
+        ? [GREN_IDX[viewer.grenSel] || 1, -1, -1, -1, -1]
+        : [GREN_IDX[viewer.grenSel] || 1, viewer.gren.smoke, viewer.gren.flash, viewer.gren.glue, viewer.gren.fire];
+      if (viewer.gun) snap.gw = [GUN_IDX[viewer.gun.kind], Math.ceil(viewer.gun.t)];
     }
     snap.ev = evs !== null ? evs : this.takeEvents();
     return snap;
