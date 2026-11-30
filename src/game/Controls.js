@@ -62,8 +62,8 @@ export class Controls {
       if (e.code === 'KeyE' || e.code === 'ShiftLeft') this.pulses.push({ kind: 'super', ang: null, dist: 0.55 });
       if (e.code === 'KeyF') this.pulses.push({ kind: 'gren', ang: null, dist: 0.55 });
       if (e.code === 'Space') e.preventDefault();
-      // Emotes : touches 1-4 · Tag au sol : T · Grenade : F · Transformation : H
-      if (/^Digit[1-4]$/.test(e.code) && this.onEmote) this.onEmote(Number(e.code.slice(5)) - 1);
+      // Emotes : touches 1-5 · Tag au sol : T · Grenade : F · Transformation : H
+      if (/^Digit[1-5]$/.test(e.code) && this.onEmote) this.onEmote(Number(e.code.slice(5)) - 1);
       if (e.code === 'KeyT' && this.onTag) this.onTag();
       if (e.code === 'KeyC' && this.onGrenadeCycle) this.onGrenadeCycle();
       if (e.code === 'KeyH' && this.onDisguise) this.onDisguise();

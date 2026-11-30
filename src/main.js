@@ -13,6 +13,7 @@ import { makeTextures } from './game/textures.js';
 import { GameScene } from './game/GameScene.js';
 import { Controls } from './game/Controls.js';
 import { FX } from './game/fx.js';
+import { skinDescriptor } from './ui/preview.js';
 import { sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -59,7 +60,48 @@ async function boot() {
   });
   $('game').appendChild(app.canvas);
 
+  // ---- WebGL : récupération après perte de contexte (mobiles, onglet caché) ----
+  // Le message console « WebGL context was lost » devient une BOUCLE de
+  // récupération : preventDefault → Pixi ré-initialise ses programmes/buffers,
+  // on ré-upload NOS textures générées, on recadre la vue. Si le contexte ne
+  // revient pas en 5 s, on propose un bouton RECHARGER.
+  const glBox = document.createElement('div');
+  glBox.style.cssText = 'position:fixed;inset:0;z-index:9999;display:none;'
+    + 'align-items:center;justify-content:center;flex-direction:column;gap:14px;'
+    + 'background:rgba(10,10,12,.88);color:#e8e2d6;font:700 18px Arial;text-align:center';
+  glBox.innerHTML = '<div>RESTAURATION DU GRAPHISME…</div>'
+    + '<button id="gl-reload" style="display:none;padding:10px 22px;font:700 14px Arial;'
+    + 'background:#ff7a1e;color:#12100d;border:0;border-radius:10px;cursor:pointer">RECHARGER</button>';
+  document.body.appendChild(glBox);
+  glBox.querySelector('#gl-reload').addEventListener('click', () => location.reload());
+  let glTimer = null;
+  app.canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();                      // INDISPENSABLE pour permettre la restauration
+    glBox.style.display = 'flex';
+    clearTimeout(glTimer);
+    glTimer = setTimeout(() => { glBox.querySelector('#gl-reload').style.display = 'block'; }, 5000);
+  });
+  app.canvas.addEventListener('webglcontextrestored', () => {
+    clearTimeout(glTimer);
+    glBox.style.display = 'none';
+    try {
+      for (const t of Object.values(tex)) {
+        if (t && t.source && typeof t.source.update === 'function') t.source.update();
+      }
+    } catch {}
+    try { renderer.resize(window.innerWidth, window.innerHeight); } catch {}
+  });
+
   const tex = makeTextures(app, texOverrides);
+  // Pré-charge les textures sur le GPU — évite le « lazy initialization »
+  // (warning drawElementsInstanced) au premier tir/affichage.
+  try {
+    if (app.renderer && app.renderer.prepare) {
+      for (const t of Object.values(tex)) {
+        if (t && t.source) { try { app.renderer.prepare.upload(t); } catch {} }
+      }
+    }
+  } catch {}
   const renderer = new Renderer(app, tex);
   const fx = new FX(renderer.layers, tex);
   renderer.resize(window.innerWidth, window.innerHeight);
@@ -97,7 +139,7 @@ async function boot() {
     if (scene && scene.active) {
       hud.setMobile(controls.isTouch);
       hud.setHint(!controls.isTouch ? (controls.mode === 'mouse'
-        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · F = GRENADE · C = changer · 1-4 = EMOTE · T = TAG'
+        ? 'ZQSD déplacer · souris viser · clic maintenu tirer · clic droit / E = SUPER · F = GRENADE · C = changer · 1-5 = EMOTE · T = TAG'
         : 'ZQSD déplacer · glisse sur TIR (ou clic droit) pour viser · Espace = tir auto · E = SUPER · F = grenade · T = TAG')
         : '');
     }
@@ -144,6 +186,7 @@ async function boot() {
       }
       refreshCaps();
       refreshNewsBadge();
+      refreshSelfPreview();
       menu.toast(`Bienvenue ${user.uname} !`);
     },
     onPlay: (mode) => startQueue(mode),
@@ -197,7 +240,7 @@ async function boot() {
   const shop = new Shop({
     toast: (m) => menu.toast(m),
     onExit: () => menu.showMain(),
-    onEquipped: () => { /* les cosmétiques partent avec le prochain match */ }
+    onEquipped: () => { refreshSelfPreview(); }   // le dock du menu suit l'équipement
   });
 
   // ---- News & Amis (party) ----
@@ -205,8 +248,25 @@ async function boot() {
     toast: (m) => menu.toast(m),
     onExit: () => menu.showMain(),
     net,
-    get user() { return user; }
+    get user() { return user; },
+    // Party en direct : le dock du menu affiche TOI + alliés (cosmétiques inclus)
+    onParty: (members) => menu.setParty(members)
   });
+
+  // ---- Dock personnage : APERÇU de TOI (cosmétiques équipés) dans le menu ----
+  async function refreshSelfPreview() {
+    if (!user) { menu.setSelf(null); return; }
+    try {
+      const sh = await api.shop();
+      const sel = (capsData && capsData.selected) || user.cap || 'fusion';
+      const cap = (capsData && capsData.capacities || []).find(c => c.id === sel);
+      menu.setSelf({
+        uname: user.uname,
+        capColor: cap ? cap.color : 0x3adcd4,
+        skinDesc: skinDescriptor(sh.equipped && sh.equipped.skin, sh.drawings || [], sh.catalog)
+      });
+    } catch { /* dock sans aperçu — jamais bloquant */ }
+  }
 
   function applyQuality() {
     const q = settings.quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
@@ -325,6 +385,7 @@ async function boot() {
       user = u;
       menu.setUser(u);
     } catch {}
+    refreshSelfPreview();
     const prev = capsData ? capsData.unlocked : null;
     const data = await refreshCaps();
     // Annonce des nouvelles capacités débloquées pendant le match
@@ -343,6 +404,7 @@ async function boot() {
     menu.showMain();
     refreshCaps();
     refreshNewsBadge();
+    refreshSelfPreview();
     if (u.settings && Object.keys(u.settings).length) {
       Object.assign(settings, u.settings);
       menu.applySettings(settings);

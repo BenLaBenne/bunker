@@ -28,7 +28,11 @@ export function startGameServer(httpServer) {
   const lobbyTimers = new Map();                            // mode → timer
   const lobbyCd = new Map(MODE_KEYS.map(k => [k, 0]));
   const parties = new Map();                                // leaderId → Set(ws)
-  let match = null, matchTimer = null, matchId = 0;
+  // PARTIES SIMULTANÉES : plusieurs matchs tournent en parallèle (un état + un
+  // timer par match). Cliquer JOUER ne dépend plus d'aucune partie en cours.
+  const matches = new Set();                                // matchs actifs
+  const MAX_CONCURRENT = 10;                                // garde-fou CPU (Render free)
+  let matchId = 0;
 
   // ---- Pool de cartes (cartes admin publiées en BDD, fallback bunker défaut) ----
   let mapPool = [buildDefaultMap()];
@@ -75,9 +79,24 @@ export function startGameServer(httpServer) {
     return set ? [...set].filter(c => c.readyState === 1) : [];
   }
   function sendPartyTo(wsList) {
-    const members = wsList.map(c => c.player.uname);
+    // members = objets riches : le dock du menu affiche chaque allié AVEC ses
+    // cosmétiques (descripteur autonome : preset OU dessin personnalisé).
+    const members = wsList.map(c => {
+      const cos = c.player.cos || {};
+      const dr = Array.isArray(cos.drawings) ? cos.drawings : [];
+      return {
+        uname: c.player.uname,
+        cap: c.player.cap || 'fusion',
+        capColor: capacityById(c.player.cap).color,
+        skin: describeCosmetic('skin', cos.skin || c.player.skin || 'default', dr),
+        tags: (Array.isArray(cos.tags) && cos.tags.length ? cos.tags : [cos.tag || c.player.tag || ''])
+          .filter(Boolean).slice(0, 5).map(t => describeCosmetic('tag', t, dr))
+      };
+    });
     const leaderConn = wsList.find(c => c.player.partyLeader === c.player.userId);
-    const payload = JSON.stringify({ t: 'party', members, leader: leaderConn ? leaderConn.player.uname : null });
+    const payload = JSON.stringify({ t: 'party',
+      members, names: members.map(m => m.uname),
+      leader: leaderConn ? leaderConn.player.uname : null });
     for (const c of wsList) { try { if (c.readyState === 1) c.send(payload); } catch {} }
   }
   function leaveParty(ws, silent) {
@@ -116,7 +135,7 @@ export function startGameServer(httpServer) {
       conns.delete(ws);
       for (const [, q] of queues) { const i = q.indexOf(ws); if (i > -1) q.splice(i, 1); }
       if (ws.player) leaveParty(ws, true);
-      if (match) match.releaseHuman(ws);
+      if (ws.match) ws.match.releaseHuman(ws);
     });
     ws.on('error', () => {});
 
@@ -127,7 +146,7 @@ export function startGameServer(httpServer) {
       switch (msg.t) {
         case 'hello': {
           const token = String(msg.token || cookieToken || '');
-          getUserByToken(token).then(user => {
+          getUserByToken(token).then(async user => {
             if (!user) { ws.send(JSON.stringify({ t: 'auth_err' })); ws.close(); return; }
             const tr = user.trophies || 0;
             ws.player = {
@@ -138,6 +157,9 @@ export function startGameServer(httpServer) {
               emotes: parseEmotes(user.emotes),
               partyLeader: null
             };
+            // Cosmétiques complets (skin/tag/5 emotes/5 tags + dessins) — servis
+            // aux aperçus du menu (dock personnage + alliés) via le message party.
+            try { ws.player.cos = await cosmeticsFor(user.id); } catch { ws.player.cos = null; }
             ws.send(JSON.stringify({ t: 'welcome', uname: user.uname, trophies: tr,
               cap: ws.player.cap, coins: user.coins || 0 }));
             for (const [mode, q] of queues) {
@@ -176,12 +198,13 @@ export function startGameServer(httpServer) {
         }
         case 'leave': {
           for (const [, q] of queues) { const i = q.indexOf(ws); if (i > -1) q.splice(i, 1); }
-          if (match) match.releaseHuman(ws);
+          if (ws.match) { ws.match.releaseHuman(ws); ws.match = null; }
           ws.send(JSON.stringify({ t: 'ok' }));
           break;
         }
         case 'in': {
-          const u = match && ws.player && match.unitByConn(ws);
+          const m = ws.match;
+          const u = m && ws.player && m.unitByConn(ws);
           if (!u || u.dead) return;
           u.in.mx = clampN(msg.mx); u.in.my = clampN(msg.my);
           u.in.ax = clampN(msg.ax); u.in.ay = clampN(msg.ay);
@@ -191,39 +214,45 @@ export function startGameServer(httpServer) {
           break;
         }
         case 'g': {
-          const u = match && ws.player && match.unitByConn(ws);
+          const m = ws.match;
+          const u = m && ws.player && m.unitByConn(ws);
           if (u && !u.dead) u.in.g = 1;
           break;
         }
         // Spectateur : suit l'unité `id` (vision + caméra calculées depuis elle)
         case 'spec': {
-          if (!match || !ws.player) return;
-          const u = match.unit(Number(msg.id) | 0);
+          const m = ws.match;
+          if (!m || !ws.player) return;
+          const u = m.unit(Number(msg.id) | 0);
           ws.specId = u && !u.dead && u.human !== ws ? u.id : null;
           break;
         }
         case 'emote': {
-          const u = match && ws.player && match.unitByConn(ws);
-          if (u && !u.dead) match.pushEmote(u, msg.i);
+          const m = ws.match;
+          const u = m && ws.player && m.unitByConn(ws);
+          if (u && !u.dead) m.pushEmote(u, msg.i);
           break;
         }
         case 'tag': {
-          const u = match && ws.player && match.unitByConn(ws);
-          if (u && !u.dead) match.pushTag(u);
+          const m = ws.match;
+          const u = m && ws.player && m.unitByConn(ws);
+          if (u && !u.dead) m.pushTag(u);
           break;
         }
         // ---- Grenade : lancer du type sélectionné (loot ou GRENADES ONLY) ----
         case 'n': {
-          const u = match && ws.player && match.unitByConn(ws);
+          const m = ws.match;
+          const u = m && ws.player && m.unitByConn(ws);
           if (u && !u.dead && !u.downed) {
             const ax = clampN(msg.ax), ay = clampN(msg.ay);
-            if (ax || ay) match.throwGrenade(u, Math.atan2(ay, ax), clampAd(msg.ad));
+            if (ax || ay) m.throwGrenade(u, Math.atan2(ay, ax), clampAd(msg.ad));
           }
           break;
         }
         case 'gsel': {
-          const u = match && ws.player && match.unitByConn(ws);
-          if (u) match.selectGrenade(u, String(msg.k || ''));
+          const m = ws.match;
+          const u = m && ws.player && m.unitByConn(ws);
+          if (u) m.selectGrenade(u, String(msg.k || ''));
           break;
         }
         // ---- Party entre amis ----
@@ -267,7 +296,15 @@ export function startGameServer(httpServer) {
   const parseEmotes = (raw) => {
     try {
       const arr = typeof raw === 'string' ? JSON.parse(raw || '[]') : (raw || []);
-      return Array.isArray(arr) ? arr.slice(0, 4).map(String).filter(id => CATALOG.emotes.some(e => e.id === id)) : [];
+      return Array.isArray(arr) ? arr.slice(0, 5).map(String).filter(id => CATALOG.emotes.some(e => e.id === id)) : [];
+    } catch { return []; }
+  };
+  // Tags équipés (5 max) — presets du catalogue ou créations « c:<id> ».
+  const parseTags = (raw) => {
+    try {
+      const arr = typeof raw === 'string' ? JSON.parse(raw || '[]') : (raw || []);
+      return Array.isArray(arr) ? arr.slice(0, 5).map(String)
+        .filter(id => id && (id.startsWith('c:') || CATALOG.tags.some(t => t.id === id))) : [];
     } catch { return []; }
   };
 
@@ -280,7 +317,9 @@ export function startGameServer(httpServer) {
   // ---------- Files d'attente (une par mode) ----------
   function maybeLobby(mode) {
     const q = queues.get(mode);
-    if (match || lobbyTimers.has(mode) || !q || q.length === 0) return;
+    // PLUS de blocage par une partie en cours : plusieurs matchs tournent en
+    // parallèle (garde-fou CPU uniquement). Un lobby par mode à la fois.
+    if (matches.size >= MAX_CONCURRENT || lobbyTimers.has(mode) || !q || q.length === 0) return;
     lobbyCd.set(mode, CFG.LOBBY_S);
     broadcastLobby(mode);
     const timer = setInterval(() => {
@@ -299,22 +338,26 @@ export function startGameServer(httpServer) {
     for (const c of queues.get(mode)) if (c.readyState === 1) c.send(payload);
   }
 
-  /** Cosmétiques frais d'un humain (skin/tag/emotes + ses dessins en BDD). */
+  /** Cosmétiques frais d'un humain (skin/tags/emotes + ses dessins en BDD). */
   async function cosmeticsFor(userId) {
     try {
-      const rows = await db.query('SELECT skin, tag, emotes FROM users WHERE id = ?', [userId]);
+      const rows = await db.query('SELECT skin, tag, tags, emotes FROM users WHERE id = ?', [userId]);
       const u = rows[0] || {};
       const dr = await db.query('SELECT id, data FROM drawings WHERE user_id = ?', [userId]);
+      // Migration douce : si la liste de tags est vide mais qu'un tag seul existe.
+      const tags = parseTags(u.tags);
+      if (!tags.length && u.tag) tags.push(String(u.tag));
       return {
         skin: String(u.skin || 'default'),
         tag: String(u.tag || ''),
+        tags: tags.slice(0, 5),
         emotes: parseEmotes(u.emotes),
         drawings: dr
       };
-    } catch { return { skin: 'default', tag: '', emotes: [], drawings: [] }; }
+    } catch { return { skin: 'default', tag: '', tags: [], emotes: [], drawings: [] }; }
   }
 
-  // ---------- Démarrage d'un match ----------
+  // ---------- Démarrage d'un match (PLUSIEURS en parallèle) ----------
   async function startMatch(mode) {
     const q = queues.get(mode);
     const group = q.slice();
@@ -323,12 +366,12 @@ export function startGameServer(httpServer) {
     const humans = [];
     for (const c of group) {
       if (c.readyState !== 1 || !c.player) continue;
-      const cos = c.player.userId ? await cosmeticsFor(c.player.userId) : { skin: 'default', tag: '', emotes: [], drawings: [] };
+      const cos = c.player.userId ? await cosmeticsFor(c.player.userId) : { skin: 'default', tag: '', tags: [], emotes: [], drawings: [] };
       humans.push({
         userId: c.player.userId, uname: c.player.uname, human: c, isBot: false,
         cap: c.player.cap || capacityById('fusion').id,
         party: c.player.partyLeader || null,
-        skin: cos.skin, tag: cos.tag, emotes: cos.emotes, drawings: cos.drawings
+        skin: cos.skin, tag: cos.tag, tags: cos.tags, emotes: cos.emotes, drawings: cos.drawings
       });
     }
     if (!humans.length) return;
@@ -338,8 +381,9 @@ export function startGameServer(httpServer) {
     const mapDef = mode.startsWith('1v1')
       ? buildDuelMap()
       : (mapPool[Math.floor(Math.random() * mapPool.length)] || buildDefaultMap());
-    match = new Match(matchId, humans, mapDef, mode);
-    console.log(`[game] Match #${matchId} [${M.label}] — ${humans.length} humain(s) + ${match.units.length - humans.length} bots — carte « ${match.mapDef.name} »`);
+    const match = new Match(matchId, humans, mapDef, mode);
+    matches.add(match);
+    console.log(`[game] Match #${matchId} [${M.label}] — ${humans.length} humain(s) + ${match.units.length - humans.length} bots — carte « ${match.mapDef.name} » (${matches.size} actif(s))`);
 
     const used = new Set(humans.map(h => h.uname));
     let ni = 0;
@@ -358,7 +402,8 @@ export function startGameServer(httpServer) {
         team: u.team,
         skin: h ? describeCosmetic('skin', h.skin, h.drawings) : { k: 'none' },
         tag: h ? describeCosmetic('tag', h.tag, h.drawings) : { k: 'none' },
-        emotes: h ? h.emotes.slice(0, 4) : []
+        tags: h ? (h.tags || []).slice(0, 5).map(t => describeCosmetic('tag', t, h.drawings)) : [],
+        emotes: h ? h.emotes.slice(0, 5) : []
       };
     });
     const payload = {
@@ -393,10 +438,11 @@ export function startGameServer(httpServer) {
       u.human.send(JSON.stringify({ ...payload,
         you: { id: u.id, spawn: idx, color: u.colorIdx,
           cap: u.cap, capColor: u.C.color, team: u.team } }));
+      u.human.match = match;                    // routage des messages vers CE match
     }
 
     let snapTick = 0;
-    matchTimer = setInterval(() => {
+    const timer = setInterval(() => {
       try {
         match.tick(TICK_MS / 1000);
         if (++snapTick % SNAP_EVERY === 0) {
@@ -409,8 +455,8 @@ export function startGameServer(httpServer) {
           }
         }
         if (match.state === 'end') {
-          clearInterval(matchTimer); matchTimer = null;
-          endMatch();
+          clearInterval(timer);
+          endMatch(match);
         }
       } catch (err) {
         console.error('[game] tick error', err);
@@ -419,12 +465,12 @@ export function startGameServer(httpServer) {
   }
 
   // ---------- Fin de match : gains + BDD ----------
-  async function endMatch() {
-    const m = match;
-    const mode = m.mode;
-    const ranking = m.results.ranking;
+  async function endMatch(m) {
+    const match = m;
+    const mode = match.mode;
+    const ranking = match.results.ranking;
     const perConn = new Map();
-    const winner = m.units.find(u => u.id === m.results.winnerId);
+    const winner = match.units.find(u => u.id === match.results.winnerId);
     let mid = 0;
     try {
       const ins = await db.query(
@@ -433,7 +479,7 @@ export function startGameServer(httpServer) {
          JSON.stringify(ranking.slice(0, 3).map(r => r.uname))]);
       mid = ins[0].id;
     } catch (err) { console.error('[game] persist match error', err); }
-    for (const u of m.units) {
+    for (const u of match.units) {
       if (!u.human || !u.userId) continue;
       const gains = m.gainsFor(u);
       perConn.set(u.human, gains);
@@ -472,7 +518,10 @@ export function startGameServer(httpServer) {
           unlocked: newTrophies === null ? [] : unlockedIds(newTrophies), ...me }
       }));
     }
-    match = null;
+    // Libère le match : les connexions ne lui appartiennent plus, il quitte
+    // l'ensemble des matchs actifs — les files d'attente continuent leur vie.
+    matches.delete(m);
+    for (const c of conns) { if (c.match === m) c.match = null; }
     for (const k of MODE_KEYS) maybeLobby(k);
   }
 
@@ -487,6 +536,7 @@ export function startGameServer(httpServer) {
 
   return { wss, state: () => ({
     queues: Object.fromEntries(MODE_KEYS.map(k => [k, queues.get(k).length])),
-    match: match ? match.id : null
+    matches: [...matches].map(x => x.id),
+    active: matches.size
   }) };
 }

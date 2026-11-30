@@ -81,6 +81,9 @@ export function publicUser(u) {
   try { settings = typeof u.settings === 'string' ? JSON.parse(u.settings || '{}') : (u.settings || {}); } catch {}
   let emotes = [];
   try { emotes = typeof u.emotes === 'string' ? JSON.parse(u.emotes || '[]') : (u.emotes || []); } catch {}
+  let tags = [];
+  try { tags = typeof u.tags === 'string' ? JSON.parse(u.tags || '[]') : (u.tags || []); } catch {}
+  if (!Array.isArray(tags) || !tags.length) tags = u.tag ? [String(u.tag)] : [];   // compat ancien champ
   const cap = u.fighter || 'fusion';
   return {
     id: u.id, uname: u.uname, is_admin: !!u.is_admin,
@@ -90,6 +93,7 @@ export function publicUser(u) {
     wins: u.wins || 0, kills: u.kills || 0, deaths: u.deaths || 0, matches: u.matches || 0,
     coins: u.coins || 0, settings,
     skin: String(u.skin || 'default'), tag: String(u.tag || ''),
-    emotes: Array.isArray(emotes) ? emotes.slice(0, 4) : []
+    tags: tags.slice(0, 5),
+    emotes: Array.isArray(emotes) ? emotes.slice(0, 5) : []
   };
 }

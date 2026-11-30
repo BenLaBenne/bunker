@@ -11,7 +11,8 @@
 
 import { RANK_TROPHIES } from './const.js';
 
-// ---------- Attaque de base : IDENTIQUE POUR TOUS (aucune capacité ne la change) ----------
+// ---------- Attaque de base : IDENTIQUE POUR TOUS (une capacité ne change
+// que ses DÉGÂTS — champ `dmg` modifiable dans le panneau admin) ----------
 export const BASE_ATTACK = {
   kind: 'single', name: 'Tir standard', dmg: 560, pellets: 1, spread: 0.04,
   speed: 880, range: 640, cd: 0.45, r: 12
@@ -165,7 +166,8 @@ export function capacityRowPlayable(raw) {
 }
 
 /** Normalise une ligne BDD (ou un input admin) en capacité jouable. null si invalide.
- *  L'attaque n'est PAS modifiable : tout le monde partage BASE_ATTACK. */
+ *  L'attaque reste partagée (kind/speed/range…) mais les DÉGÂTS sont réglables
+ *  par capacité via `dmg` (panneau admin → « Dégâts »). */
 export function normalizeCapacity(raw) {
   const id = slugId(raw && raw.id);
   if (!id) return null;
@@ -173,6 +175,9 @@ export function normalizeCapacity(raw) {
   if (!name) return null;
   const pw = normalizePower(safeJson(raw.power, null) || safeJson(raw && raw.super, null));
   if (!pw) return null;
+  // Dégâts : champ `dmg` direct, ou hérité de l'attaque stockée (reload BDD).
+  const atkRow = safeJson(raw && raw.attack, {});
+  const dmg = clampI(raw.dmg ?? atkRow.dmg, 50, 3000, BASE_ATTACK.dmg);
   return {
     id, name,
     role: String(raw.role || 'Capacité').slice(0, 24),
@@ -183,7 +188,8 @@ export function normalizeCapacity(raw) {
     ammo: clampI(raw.ammo, 1, 6, 3),
     reload: clampN(raw.reload, 0.4, 4, 1.5),
     scale: clampN(raw.scale, 0.8, 1.4, 1),
-    attack: { ...BASE_ATTACK },        // identique pour tous
+    dmg,
+    attack: { ...BASE_ATTACK, dmg },     // même tir pour tous, dégâts par capacité
     super: null,                       // plus de super — remplacée par le pouvoir
     power: pw,
     desc: String(raw.desc || raw.descr || '').slice(0, 200)

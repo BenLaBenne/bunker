@@ -66,12 +66,19 @@ export class Shop {
     const kind = this.tab === 'skins' ? 'skin' : this.tab === 'emotes' ? 'emote' : 'tag';
     const items = d.catalog[this.tab] || [];
     const customs = d.drawings.filter(x => x.kind === kind);
-    const equipped = kind === 'skin' ? d.equipped.skin : kind === 'tag' ? d.equipped.tag : null;
+    // 5 SLOTS équipables pour les emotes ET les tags (skin : un seul).
+    const eqList = kind === 'emote' ? (d.equipped.emotes || [])
+      : kind === 'tag' ? (d.equipped.tags || (d.equipped.tag ? [d.equipped.tag] : []))
+      : null;
+    const equipped = kind === 'skin' ? d.equipped.skin : null;
+    const slotsInfo = eqList ? `${eqList.length}/5 équipés` : '';
     this.el.body.innerHTML = `
+      ${eqList ? `<div class="shop-slots">${kind === 'emote' ? 'EMOTES' : 'TAGS'} : ${slotsInfo}
+        <span class="footnote">— ÉQUIPER ajoute · RETIRER enlève · les 5 tournent en jeu</span></div>` : ''}
       <div class="shop-grid">
         ${items.map(it => {
           const owned = it.price === 0 || d.owned.includes(it.id);
-          const isEq = kind === 'emote' ? d.equipped.emotes.includes(it.id) : equipped === it.id;
+          const isEq = eqList ? eqList.includes(it.id) : equipped === it.id;
           return `<div class="shop-item ${isEq ? 'equipped' : ''}" data-item="${esc(it.id)}">
             <div class="shop-art art-${esc(it.id)}"></div>
             <b>${esc(it.name)}</b>
@@ -79,6 +86,7 @@ export class Shop {
             ${isEq ? '<em class="eq-badge">ÉQUIPÉ</em>'
               : owned ? `<button class="mini-btn primary" data-act="equip" data-id="${esc(it.id)}">ÉQUIPER</button>`
               : `<button class="mini-btn" data-act="buy" data-id="${esc(it.id)}" data-price="${it.price}">ACHETER</button>`}
+            ${isEq && eqList ? `<button class="mini-btn danger" data-act="unequip" data-id="${esc(it.id)}">RETIRER</button>` : ''}
           </div>`;
         }).join('')}
       </div>
@@ -86,13 +94,14 @@ export class Shop {
       <div class="shop-grid">
         ${customs.map(c => {
           const cid = 'c:' + c.id;
-          const isEq = equipped === cid;
+          const isEq = eqList ? eqList.includes(cid) : equipped === cid;
           return `<div class="shop-item custom ${isEq ? 'equipped' : ''}" data-drawing="${c.id}">
             <div class="shop-art">${c.data ? drawingPreview(c.data, 64) : '…'}</div>
             <b>${esc(c.name || 'Sans nom')}</b>
             <span class="shop-price">création</span>
             ${isEq ? '<em class="eq-badge">ÉQUIPÉ</em>'
               : `<button class="mini-btn primary" data-act="equip" data-id="${esc(cid)}">ÉQUIPER</button>`}
+            ${isEq && eqList ? `<button class="mini-btn danger" data-act="unequip" data-id="${esc(cid)}">RETIRER</button>` : ''}
             <button class="mini-btn danger" data-act="del" data-id="${c.id}">Supprimer</button>
           </div>`;
         }).join('')}
@@ -122,10 +131,25 @@ export class Shop {
         const kind = this.tab === 'skins' ? 'skin' : this.tab === 'emotes' ? 'emote' : 'tag';
         const res = await api.shopEquip(kind, actEl.dataset.id);
         if (kind === 'skin') this.data.equipped.skin = res.equipped.skin;
-        if (kind === 'tag') this.data.equipped.tag = res.equipped.tag;
+        if (kind === 'tag') {
+          this.data.equipped.tag = res.equipped.tag;
+          this.data.equipped.tags = res.equipped.tags;
+        }
         if (kind === 'emote') this.data.equipped.emotes = res.equipped.emotes;
         sfx.play('click');
-        this.cb.toast('Équipé !');
+        this.cb.toast('Équipé ! (5 slots max — tourne en jeu)');
+        this.render();
+        this.cb.onEquipped && this.cb.onEquipped(this.data.equipped);
+      } else if (act === 'unequip') {
+        const kind = this.tab === 'emotes' ? 'emote_remove' : 'tag_remove';
+        const res = await api.shopEquip(kind, actEl.dataset.id);
+        if (kind === 'emote_remove') this.data.equipped.emotes = res.equipped.emotes;
+        if (kind === 'tag_remove') {
+          this.data.equipped.tag = res.equipped.tag;
+          this.data.equipped.tags = res.equipped.tags;
+        }
+        sfx.play('click');
+        this.cb.toast('Retiré');
         this.render();
         this.cb.onEquipped && this.cb.onEquipped(this.data.equipped);
       } else if (act === 'del') {
@@ -139,7 +163,7 @@ export class Shop {
     } catch (er) {
       const MSG = { NOT_ENOUGH: 'Pas assez de pièces !', ALREADY_OWNED: 'Déjà possédé',
         LIMIT_REACHED: 'Limite de créations atteinte', BAD_ITEM: 'Article inconnu',
-        SLOTS_FULL: '4 emotes max — retire-en une', ALREADY_EQUIPPED: 'Déjà équipée' };
+        SLOTS_FULL: '5 équipés max — RETIRE-en un d\u2019abord', ALREADY_EQUIPPED: 'Déjà équipée' };
       this.cb.toast(MSG[er.code] || ('Erreur : ' + (er.code || er.message)));
     }
   }

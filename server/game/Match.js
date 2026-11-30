@@ -163,7 +163,7 @@ export class Match {
       cap: C.id, C,
       team: spec.team || 0,
       colorIdx: spec.colorIdx || 0,
-      skin: spec.skin || null, tag: spec.tag || null, emotes: spec.emotes || [],
+      skin: spec.skin || null, tag: spec.tag || null, tags: spec.tags || [], emotes: spec.emotes || [],
       x, y, ang: Math.atan2(this.cy - y, this.cx - x),
       vx: 0, vy: 0,
       hp: C.hp, mhp: C.hp, dmgMult: 1,
@@ -969,18 +969,20 @@ export class Match {
   pushEmote(u, i) {
     if (this.state === 'end') return;
     const idx = (Number(i) | 0);
-    if (!Array.isArray(u.emotes) || idx < 0 || idx >= Math.min(4, u.emotes.length)) return;
+    if (!Array.isArray(u.emotes) || idx < 0 || idx >= Math.min(5, u.emotes.length)) return;
     if (this.time - u.lastEmoteT < CFG.EMOTE_CD) return;
     u.lastEmoteT = this.time;
     this.events.push({ e: 'emote', p: u.id, i: idx });
   }
 
+  /** Tag au sol : fait tourner les 5 tags équipés (un différent à chaque fois). */
   pushTag(u) {
     if (this.state === 'end') return;
-    if (!u.tag) return;
+    if (!Array.isArray(u.tags) || !u.tags.length) return;
     if (this.time - u.lastTagT < CFG.TAG_CD) return;
     u.lastTagT = this.time;
-    this.events.push({ e: 'tag', p: u.id, x: Math.round(u.x), y: Math.round(u.y) });
+    u.tagIdx = ((u.tagIdx || 0) + 1) % u.tags.length;
+    this.events.push({ e: 'tag', p: u.id, i: u.tagIdx, x: Math.round(u.x), y: Math.round(u.y) });
   }
 
   // ---------------- FIN DE MATCH ----------------

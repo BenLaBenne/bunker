@@ -3,8 +3,11 @@
 // traits (ce qui se débloque à X trs), sélection de la CAPACITÉ avant le
 // départ, paramètres, boutique/news/amis (badges, pièces).
 import { sfx } from '../audio.js';
+import { drawCharacter, characterCanvas } from './preview.js';
 
 const hex = (c) => '#' + Number(c || 0x3adcd4).toString(16).padStart(6, '0');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const MODES_UI = [
   ['1v1', '1v1', 'duel en colisée'],
@@ -41,12 +44,15 @@ export class Menu {
       queueTitle: $('queue-title'), queueCd: $('queue-cd'), queueN: $('queue-n'),
       queueMode: $('queue-mode'),
       queueCaps: $('queue-caps'), queueCapName: $('queue-cap-name'),
-      cancelQueue: $('btn-cancel-queue')
+      cancelQueue: $('btn-cancel-queue'),
+      charDock: $('char-dock')
     };
 
     this.mode = 'login';
     this.capsData = null;
     this.selectedCap = 'fusion';
+    this.selfInfo = null;            // aperçu du dock : {uname, capColor, skinDesc}
+    this.partyMembers = [];          // alliés en party (descripteurs serveur)
     this.selectedMode = localStorage.getItem('bk_mode') || '1v1';
     if (!MODES_UI.some(m => m[0] === this.selectedMode)) this.selectedMode = '1v1';
     this.el.tabLogin.addEventListener('click', () => this.setMode('login'));
@@ -180,6 +186,44 @@ export class Menu {
     if (!this.el.newsBadge) return;
     this.el.newsBadge.hidden = !n;
     this.el.newsBadge.textContent = n > 9 ? '9+' : n;
+  }
+
+  // ================= DOCK PERSONNAGE (TOI + alliés) =================
+  /** Aperçu de SON personnage dans le menu, avec les cosmétiques équipés
+   *  (skin preset OU dessin personnalisé) et le halo de la capacité. */
+  setSelf(info) {
+    this.selfInfo = info || null;
+    this.renderDock();
+  }
+  /** Alliés en party — descripteurs autonomes du serveur :
+   *  {uname, cap, capColor, skin:{k:'none'|'preset'|'custom',…}, tags:[…]}. */
+  setParty(members) {
+    this.partyMembers = Array.isArray(members) ? members : [];
+    this.renderDock();
+  }
+  renderDock() {
+    const dock = this.el.charDock;
+    if (!dock) return;
+    const rows = [];
+    if (this.selfInfo) rows.push({ ...this.selfInfo, you: true });
+    for (const m of this.partyMembers) {
+      if (!m || !m.uname) continue;
+      if (this.selfInfo && m.uname === this.selfInfo.uname) continue;
+      rows.push({ uname: m.uname, capColor: m.capColor, skinDesc: m.skin || { k: 'none' }, you: false });
+    }
+    dock.hidden = !rows.length;
+    if (!rows.length) { dock.innerHTML = ''; return; }
+    dock.innerHTML = rows.map((r, i) => `
+      <div class="char-card ${r.you ? 'you' : ''}" style="--fc:${hex(r.capColor)}">
+        <span class="char-canvas-slot" data-ci="${i}"></span>
+        <b>${esc(r.uname || 'TOI')}</b>
+        <em>${r.you ? 'TOI' : 'ALLIÉ'}</em>
+      </div>`).join('');
+    dock.querySelectorAll('.char-canvas-slot').forEach((slot, i) => {
+      const c = characterCanvas(84);
+      drawCharacter(c, { skin: rows[i].skinDesc, capColor: rows[i].capColor });
+      slot.appendChild(c);
+    });
   }
 
   // ================= ROUTE DES TROPHÉES =================

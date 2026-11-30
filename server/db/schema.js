@@ -174,9 +174,10 @@ export async function migrateColumns(db) {
     ['users', 'coins', 'INTEGER DEFAULT 500', 'INTEGER DEFAULT 500'],
     ['users', 'settings', "TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"],
     ['users', 'lang', "VARCHAR(4) DEFAULT 'fr'", "TEXT DEFAULT 'fr'"],
-    // users — cosmétiques boutique (skin équipé, tag au sol, emotes, inventaire)
+    // users — cosmétiques boutique (skin équipé, tags au sol, emotes, inventaire)
     ['users', 'skin', "VARCHAR(32) DEFAULT 'default'", "TEXT DEFAULT 'default'"],
     ['users', 'tag', "VARCHAR(32) DEFAULT ''", "TEXT DEFAULT ''"],
+    ['users', 'tags', "TEXT DEFAULT '[]'", "TEXT DEFAULT '[]'"],
     ['users', 'emotes', "TEXT DEFAULT '[]'", "TEXT DEFAULT '[]'"],
     ['users', 'inventory', "TEXT DEFAULT '[]'", "TEXT DEFAULT '[]'"],
     // sessions

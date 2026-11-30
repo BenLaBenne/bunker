@@ -47,6 +47,156 @@ export const OX_COLORS = {
 
 const hexInt = (h) => parseInt(String(h).replace('#', ''), 16);
 
+// ================= MOTIFS DE SKINS (module) =================
+// Dessinés en 96×96, partagés par makeTextures (textures Pixi) ET par l'aperçu
+// du menu (dock personnage 2D) — même apparence en jeu et dans le menu.
+export const SKIN_PATTERNS = {
+  // Rouille : taches d'oxyde orange sur acier sombre (signature OXIDE)
+  rouille(ctx) {
+    ctx.fillStyle = '#4a3524';
+    for (const [x, y, r] of [[30, 26, 20], [64, 34, 17], [34, 62, 15], [66, 62, 13], [16, 46, 11]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#b35a1e';
+    for (const [x, y, r] of [[46, 44, 13], [22, 70, 9], [74, 16, 9], [58, 74, 8]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#ff7a1e';
+    for (const [x, y, r] of [[48, 40, 6], [26, 30, 5], [70, 60, 5]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+  },
+  // Patine : vert-de-gris oxydé
+  patine(ctx) {
+    ctx.fillStyle = '#1f4a3d';
+    for (const [x, y, r] of [[32, 28, 19], [66, 36, 16], [36, 62, 14], [64, 64, 12]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#2e6b52';
+    for (const [x, y, r] of [[46, 44, 12], [24, 68, 9], [72, 18, 9]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#3adcd4';
+    for (const [x, y, r] of [[44, 42, 5], [28, 30, 4], [68, 58, 4]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+  },
+  // Camo jungle
+  camo(ctx) {
+    ctx.fillStyle = '#2c3a24';
+    for (const [x, y, r] of [[30, 26, 18], [66, 34, 16], [34, 62, 14], [64, 62, 12], [16, 46, 10]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#3d5230';
+    for (const [x, y, r] of [[46, 44, 12], [22, 70, 9], [74, 16, 9]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+  },
+  // Carbone : fibres sombres + liseré rouille
+  carbon(ctx) {
+    ctx.fillStyle = '#15171c';
+    ctx.fillRect(0, 0, 96, 96);
+    ctx.strokeStyle = '#242830'; ctx.lineWidth = 4;
+    for (let i = -2; i < 8; i++) {
+      ctx.beginPath(); ctx.moveTo(-10, i * 16); ctx.lineTo(106, i * 16 - 24); ctx.stroke();
+    }
+    ctx.strokeStyle = '#ff7a1e'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(48, 48, 34, 0, 7); ctx.stroke();
+  },
+  // Hazard : rayures diagonales
+  stripes(ctx) {
+    ctx.fillStyle = '#ff9d2e';
+    for (let i = -4; i <= 4; i++) {
+      ctx.save();
+      ctx.translate(48 + i * 24, 48);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillRect(-8, -96, 12, 192);
+      ctx.restore();
+    }
+  },
+  // Cyber : circuit cyan
+  circuit(ctx) {
+    ctx.strokeStyle = '#3adcd4'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(10, 30); ctx.lineTo(48, 30); ctx.lineTo(48, 48); ctx.lineTo(86, 48); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(20, 70); ctx.lineTo(70, 70); ctx.stroke();
+    ctx.fillStyle = '#9df2ec';
+    for (const [x, y] of [[10, 30], [86, 48], [48, 48], [70, 70], [20, 70]]) {
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
+    }
+  },
+  // Arctique
+  arctic(ctx) {
+    ctx.fillStyle = 'rgba(234,246,255,0.92)';
+    for (const [x, y, r] of [[34, 30, 24], [70, 56, 18], [26, 66, 14]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(215,236,255,0.9)';
+    ctx.beginPath(); ctx.arc(60, 22, 12, 0, 7); ctx.fill();
+  },
+  // Magma
+  magma(ctx) {
+    ctx.strokeStyle = '#ff5a2e'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(20, 18); ctx.lineTo(40, 44); ctx.lineTo(30, 72); ctx.stroke();
+    ctx.strokeStyle = '#ff9d2e';
+    ctx.beginPath(); ctx.moveTo(64, 14); ctx.lineTo(54, 44); ctx.lineTo(78, 76); ctx.stroke();
+    ctx.fillStyle = '#ffd23e';
+    ctx.beginPath(); ctx.arc(40, 44, 7, 0, 7); ctx.fill();
+  },
+  // Doré
+  gold(ctx) {
+    ctx.fillStyle = 'rgba(255,210,62,0.85)';
+    ctx.beginPath(); ctx.moveTo(0, 66); ctx.lineTo(60, 6); ctx.lineTo(84, 30); ctx.lineTo(24, 90); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,243,196,0.7)';
+    ctx.beginPath(); ctx.moveTo(28, 92); ctx.lineTo(88, 32); ctx.lineTo(96, 46); ctx.lineTo(42, 96); ctx.closePath(); ctx.fill();
+  },
+  // Néant
+  void(ctx) {
+    ctx.fillStyle = 'rgba(26,15,46,0.94)';
+    ctx.fillRect(0, 0, 96, 96);
+    ctx.fillStyle = '#d9c9ff';
+    for (const [x, y, r] of [[26, 28, 3.5], [62, 22, 2.5], [72, 62, 4], [38, 72, 3], [50, 46, 2.2]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(196,107,255,0.7)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(48, 48, 16, 0, 7); ctx.stroke();
+  }
+};
+
+/** Canvas 96×96 d'un motif de skin preset (clip circulaire). null si inconnu. */
+export function skinPatternCanvas(id) {
+  const draw = SKIN_PATTERNS[String(id || '')];
+  if (!draw) return null;
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 96;
+  const ctx = c.getContext('2d');
+  ctx.beginPath(); ctx.arc(48, 48, 46, 0, Math.PI * 2); ctx.clip();
+  draw(ctx);
+  return c;
+}
+
+/** Canvas d'un dessin personnalisé ({s, pal, px}) — aperçu menu, taille libre. */
+export function customDrawingCanvas(d, size = 96) {
+  if (!d || !Array.isArray(d.px) || !Array.isArray(d.pal) || !d.s) return null;
+  const src = document.createElement('canvas');
+  src.width = d.s; src.height = d.s;
+  const sctx = src.getContext('2d');
+  for (let y = 0; y < d.s; y++) {
+    for (let x = 0; x < d.s; x++) {
+      const v = d.px[y * d.s + x] | 0;
+      if (!v) continue;
+      sctx.fillStyle = d.pal[v - 1] || '#ffffff';
+      sctx.fillRect(x, y, 1, 1);
+    }
+  }
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2); ctx.clip();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(src, 0, 0, size, size);
+  return c;
+}
+
 /** Génère une texture pixel (grille w×h) mise à l'échelle ×4 pour rester nette. */
 function gridTexture(d) {
   const S = 4;
@@ -248,117 +398,22 @@ export function makeTextures(app, overrides = null) {
 
   // ================= BOUTIQUE : motifs de skins presets =================
   // Dessinés sur canvas 96×96 (2×) avec CLIP circulaire → se posent exactement
-  // sur le corps (le corps fait 48 px logiques, ancré au centre).
-  const patternTex = (draw) => {
-    const c = document.createElement('canvas');
-    c.width = 96; c.height = 96;
-    const ctx = c.getContext('2d');
-    ctx.beginPath(); ctx.arc(48, 48, 46, 0, Math.PI * 2); ctx.clip();
-    draw(ctx);
-    return PIXI.Texture.from(c);
+  // sur le corps (le corps fait 48 px logiques, ancré au centre). Les fonctions
+  // de dessin vivent dans SKIN_PATTERNS (module) : partagées avec l'aperçu menu.
+  const patternTex = (id) => {
+    const c = skinPatternCanvas(id);
+    return c ? PIXI.Texture.from(c) : null;
   };
-  // Rouille : taches d'oxyde orange sur acier sombre (signature OXIDE)
-  T.pattern_rouille = patternTex((ctx) => {
-    ctx.fillStyle = '#4a3524';
-    for (const [x, y, r] of [[30, 26, 20], [64, 34, 17], [34, 62, 15], [66, 62, 13], [16, 46, 11]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.fillStyle = '#b35a1e';
-    for (const [x, y, r] of [[46, 44, 13], [22, 70, 9], [74, 16, 9], [58, 74, 8]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.fillStyle = '#ff7a1e';
-    for (const [x, y, r] of [[48, 40, 6], [26, 30, 5], [70, 60, 5]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-  });
-  // Patine : vert-de-gris oxydé
-  T.pattern_patine = patternTex((ctx) => {
-    ctx.fillStyle = '#1f4a3d';
-    for (const [x, y, r] of [[32, 28, 19], [66, 36, 16], [36, 62, 14], [64, 64, 12]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.fillStyle = '#2e6b52';
-    for (const [x, y, r] of [[46, 44, 12], [24, 68, 9], [72, 18, 9]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.fillStyle = '#3adcd4';
-    for (const [x, y, r] of [[44, 42, 5], [28, 30, 4], [68, 58, 4]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-  });
-  // Carbone : fibres sombres + liseré rouille
-  T.pattern_carbon = patternTex((ctx) => {
-    ctx.fillStyle = '#15171c';
-    ctx.fillRect(0, 0, 96, 96);
-    ctx.strokeStyle = '#242830'; ctx.lineWidth = 4;
-    for (let i = -2; i < 8; i++) {
-      ctx.beginPath(); ctx.moveTo(-10, i * 16); ctx.lineTo(106, i * 16 - 24); ctx.stroke();
-    }
-    ctx.strokeStyle = '#ff7a1e'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.arc(48, 48, 34, 0, 7); ctx.stroke();
-  });
-  T.pattern_camo = patternTex((ctx) => {
-    ctx.fillStyle = '#2c3a24';
-    for (const [x, y, r] of [[30, 26, 18], [66, 34, 16], [34, 62, 14], [64, 62, 12], [16, 46, 10]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.fillStyle = '#3d5230';
-    for (const [x, y, r] of [[46, 44, 12], [22, 70, 9], [74, 16, 9]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-  });
-  T.pattern_stripes = patternTex((ctx) => {
-    ctx.fillStyle = '#ff9d2e';
-    for (let i = -4; i <= 4; i++) {
-      ctx.save();
-      ctx.translate(48 + i * 24, 48);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillRect(-8, -96, 12, 192);
-      ctx.restore();
-    }
-  });
-  T.pattern_circuit = patternTex((ctx) => {
-    ctx.strokeStyle = '#3adcd4'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(10, 30); ctx.lineTo(48, 30); ctx.lineTo(48, 48); ctx.lineTo(86, 48); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(20, 70); ctx.lineTo(70, 70); ctx.stroke();
-    ctx.fillStyle = '#9df2ec';
-    for (const [x, y] of [[10, 30], [86, 48], [48, 48], [70, 70], [20, 70]]) {
-      ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
-    }
-  });
-  T.pattern_arctic = patternTex((ctx) => {
-    ctx.fillStyle = 'rgba(234,246,255,0.92)';
-    for (const [x, y, r] of [[34, 30, 24], [70, 56, 18], [26, 66, 14]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.fillStyle = 'rgba(215,236,255,0.9)';
-    ctx.beginPath(); ctx.arc(60, 22, 12, 0, 7); ctx.fill();
-  });
-  T.pattern_magma = patternTex((ctx) => {
-    ctx.strokeStyle = '#ff5a2e'; ctx.lineWidth = 6; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(20, 18); ctx.lineTo(40, 44); ctx.lineTo(30, 72); ctx.stroke();
-    ctx.strokeStyle = '#ff9d2e';
-    ctx.beginPath(); ctx.moveTo(64, 14); ctx.lineTo(54, 44); ctx.lineTo(78, 76); ctx.stroke();
-    ctx.fillStyle = '#ffd23e';
-    ctx.beginPath(); ctx.arc(40, 44, 7, 0, 7); ctx.fill();
-  });
-  T.pattern_gold = patternTex((ctx) => {
-    ctx.fillStyle = 'rgba(255,210,62,0.85)';
-    ctx.beginPath(); ctx.moveTo(0, 66); ctx.lineTo(60, 6); ctx.lineTo(84, 30); ctx.lineTo(24, 90); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(255,243,196,0.7)';
-    ctx.beginPath(); ctx.moveTo(28, 92); ctx.lineTo(88, 32); ctx.lineTo(96, 46); ctx.lineTo(42, 96); ctx.closePath(); ctx.fill();
-  });
-  T.pattern_void = patternTex((ctx) => {
-    ctx.fillStyle = 'rgba(26,15,46,0.94)';
-    ctx.fillRect(0, 0, 96, 96);
-    ctx.fillStyle = '#d9c9ff';
-    for (const [x, y, r] of [[26, 28, 3.5], [62, 22, 2.5], [72, 62, 4], [38, 72, 3], [50, 46, 2.2]]) {
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    }
-    ctx.strokeStyle = 'rgba(196,107,255,0.7)'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(48, 48, 16, 0, 7); ctx.stroke();
-  });
+  T.pattern_rouille = patternTex('rouille');
+  T.pattern_patine = patternTex('patine');
+  T.pattern_camo = patternTex('camo');
+  T.pattern_carbon = patternTex('carbon');
+  T.pattern_stripes = patternTex('stripes');
+  T.pattern_circuit = patternTex('circuit');
+  T.pattern_arctic = patternTex('arctic');
+  T.pattern_magma = patternTex('magma');
+  T.pattern_gold = patternTex('gold');
+  T.pattern_void = patternTex('void');
 
   // ================= EMOTES (pixel-art procedural) =================
   const E = (id, draw) => {

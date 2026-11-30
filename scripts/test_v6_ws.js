@@ -80,7 +80,9 @@ console.log('=== 1. PARTY entre amis → 2v2 même équipe ===');
   check('invitation reçue', inv.from === wA.uname);
   wB.send(JSON.stringify({ t: 'party_accept', uname: inv.from }));
   const pA = await wA.wait(m => m.t === 'party' && m.members.length === 2);
-  check('party de 2 formée', pA.members.includes(wA.uname) && pA.members.includes(wB.uname));
+  // v2.2 : members = objets riches {uname, cap, capColor, skin, tags}
+  check('party de 2 formée', pA.members.some(m => m.uname === wA.uname) && pA.members.some(m => m.uname === wB.uname));
+  check('party : skin descripteur par membre', pA.members.every(m => m.skin && typeof m.skin === 'object'));
   const matchA = wA.wait(m => m.t === 'match', 30000);
   wA.send(JSON.stringify({ t: 'queue', mode: '2v2' }));
   const ma = await matchA;

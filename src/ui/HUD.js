@@ -43,6 +43,7 @@ export class HUD {
         <button class="emote-btn" data-em="1"><i></i></button>
         <button class="emote-btn" data-em="2"><i></i></button>
         <button class="emote-btn" data-em="3"><i></i></button>
+        <button class="emote-btn" data-em="4"><i></i></button>
         <button id="tag-btn" title="Tag au sol (T)"><span>TAG</span></button>
       </div>
       <div id="pc-hint"></div>
@@ -165,7 +166,7 @@ export class HUD {
     this.el.emoteBar.hidden = false;
   }
 
-  /** Emotes équipées : noms affichés dans les 4 slots (+ TAG). */
+  /** Emotes équipées : noms affichés dans les 5 slots (+ TAG). */
   setEmotes(list) {
     const NAMES = { thumb: 'Pouce', laugh: 'LOL', gg: 'GG', angry: 'Grr',
       cry: 'Snif', heart: 'Coeur', zzz: 'Zzz', hi: 'Salut', skull: 'Skull',

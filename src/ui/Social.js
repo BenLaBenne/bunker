@@ -14,7 +14,7 @@ const dateFr = (iso) => {
 
 export class Social {
   constructor(cb) {
-    this.cb = cb;                    // { toast, onExit, net, user }
+    this.cb = cb;                    // { toast, onExit, net, user, onParty }
     this.el = {
       news: document.getElementById('screen-news'),
       friends: document.getElementById('screen-friends'),
@@ -39,23 +39,60 @@ export class Social {
     this.el.friendsList.addEventListener('click', (e) => this.friendsClick(e));
 
     // ---- Party (WebSocket) ----
-    this.party = [];
+    this.party = [];                 // [{uname, skin, cap, capColor, tags}]
     const net = cb.net;
-    net.onMsg('party_inv', (m) => {
-      if (window.confirm(`${m.from} t'invite dans sa PARTIE — accepter ?`)) {
-        net.send({ t: 'party_accept', uname: m.from });
-        this.cb.toast('Party rejointe !');
-      }
-    });
+    net.onMsg('party_inv', (m) => this.showInvite(m.from));
     net.onMsg('party', (m) => {
-      this.party = m.members || [];
+      // members = objets riches ({uname, skin, cap, capColor}) depuis la v2.2
+      // (compat : anciennes chaînes simples acceptées).
+      this.party = (m.members || []).map(x => typeof x === 'string' ? { uname: x } : x);
       this.renderPartyBar();
-      if (this.party.length) this.cb.toast(`Party : ${this.party.join(' · ')}`);
+      if (this.cb.onParty) this.cb.onParty(this.party);
+      if (this.party.length) this.cb.toast(`Party : ${this.party.map(p => p.uname).join(' · ')}`);
     });
     net.onMsg('party_err', (m) => {
       const MSG = { OFFLINE: 'Joueur hors ligne', IN_PARTY: 'Déjà dans une party', FULL: 'Party pleine (4 max)' };
       this.cb.toast(MSG[m.error] || 'Party : ' + (m.error || 'erreur'));
     });
+
+    // ---- PANNEAU D'INVITATION (DOM — fiable partout, même hors écran Amis) ----
+    const inv = document.createElement('div');
+    inv.id = 'invite-panel';
+    inv.hidden = true;
+    inv.innerHTML = `
+      <b id="invite-txt">—</b>
+      <div class="invite-actions">
+        <button id="invite-yes" class="mini-btn primary">ACCEPTER</button>
+        <button id="invite-no" class="mini-btn danger">REFUSER</button>
+      </div>`;
+    document.body.appendChild(inv);
+    this.invEl = inv;
+    this._invTimer = null;
+    inv.querySelector('#invite-yes').addEventListener('click', () => {
+      const from = this._inviteFrom;
+      this.hideInvite();
+      if (!from) return;
+      sfx.play('cube');
+      net.send({ t: 'party_accept', uname: from });
+      this.cb.toast(`Party rejointe avec ${from} !`);
+    });
+    inv.querySelector('#invite-no').addEventListener('click', () => this.hideInvite());
+  }
+
+  /** Invitation « pour jouer » : panneau visible sur TOUS les écrans, 20 s. */
+  showInvite(from) {
+    if (!from) return;
+    this._inviteFrom = from;
+    this.invEl.querySelector('#invite-txt').textContent = `${from} t'invite dans sa PARTIE !`;
+    this.invEl.hidden = false;
+    sfx.play('cube');
+    clearTimeout(this._invTimer);
+    this._invTimer = setTimeout(() => this.hideInvite(), 20000);
+  }
+  hideInvite() {
+    clearTimeout(this._invTimer);
+    this._inviteFrom = null;
+    this.invEl.hidden = true;
   }
 
   async open(which) {
@@ -162,9 +199,10 @@ export class Social {
   }
 
   renderPartyBar() {
-    this.el.partyBar.hidden = !this.party.length;
-    this.el.partyBar.innerHTML = this.party.length
-      ? `<b>PARTY :</b> ${this.party.map(esc).join(' · ')}
+    const names = this.party.map(p => p.uname);
+    this.el.partyBar.hidden = !names.length;
+    this.el.partyBar.innerHTML = names.length
+      ? `<b>PARTY :</b> ${names.map(esc).join(' · ')}
          <button class="mini-btn warn" data-act="leaveparty">QUITTER</button>`
       : '';
   }

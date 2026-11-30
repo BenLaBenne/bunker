@@ -84,7 +84,9 @@ src/               Client (ES modules, PixiJS v8)
                    Controls, fx, audio synth
 public/            index.html, css (DA OXIDE), PWA (manifest + SW), icônes
 scripts/           test_v6_core.js, test_v6_ws.js, test_capacities.js,
-                   test_e2e.js, run_e2e_local.sh, sim_match.js, smoke_*.sh
+                   test_e2e.js, run_e2e_local.sh, sim_match.js, smoke_*.sh,
+                   test_multi_match.js (parties simultanées),
+                   test_admin_dmg.js (dégâts éditables)
 ```
 
 ## Développement local
@@ -95,6 +97,8 @@ npm start                          # SQLite locale data/bunker.db, http://localh
 node scripts/test_capacities.js    # les 7 capacités (POUVOIRS spéciaux)
 node scripts/test_v6_core.js       # équipes, seconde vie, grenades, vision
 node scripts/test_v6_ws.js         # party 2v2 + grenades only (WS)
+node scripts/test_multi_match.js   # 2 parties SIMULTANÉES (le JOUER n'attend plus)
+node scripts/test_admin_dmg.js     # dégâts d'une capacité modifiables (admin)
 npm run sim                        # simulation headless d'un 4v4
 bash scripts/run_e2e_local.sh      # chaîne complète (BDD jetable + serveur :3210)
 ```

@@ -32,7 +32,7 @@ export function apiRoutes() {
   const r = Router();
 
   r.get('/health', (_req, res) => res.json({ ok: true, time: Date.now() }));
-  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 6, modes: ['1v1', '2v2', '3v3', '4v4', '1v1g', '2v2g', '3v3g', '4v4g'] }));
+  r.get('/meta', (_req, res) => res.json({ ok: true, name: 'OXIDE', version: 7, modes: ['1v1', '2v2', '3v3', '4v4', '1v1g', '2v2g', '3v3g', '4v4g'] }));
 
   // ---------- DIAGNOSTIC BDD (temporaire, métadonnées uniquement) ----------
   r.get('/dbdiag', async (_req, res) => {
@@ -174,17 +174,22 @@ export function apiRoutes() {
   // ================= BOUTIQUE =================
   r.get('/shop', requireAuth, async (req, res) => {
     try {
-      const rows = await db.query('SELECT coins, skin, tag, emotes, inventory FROM users WHERE id = ?', [req.user.id]);
+      const rows = await db.query('SELECT coins, skin, tag, tags, emotes, inventory FROM users WHERE id = ?', [req.user.id]);
       const u = rows[0] || {};
       const drawings = await db.query(
         'SELECT id, kind, name, data, created_at FROM drawings WHERE user_id = ? ORDER BY id DESC', [req.user.id]);
+      const emotes = jsonArr(u.emotes).slice(0, 5);
+      // Tags : liste équipée (5 max) ; compat : migration douce depuis `tag` seul.
+      let tags = jsonArr(u.tags).slice(0, 5);
+      if (!tags.length && u.tag) tags = [String(u.tag)];
       res.json({
         coins: u.coins || 0,
         owned: jsonArr(u.inventory),
         equipped: {
           skin: String(u.skin || 'default'),
-          tag: String(u.tag || ''),
-          emotes: jsonArr(u.emotes).slice(0, 4)
+          tag: tags[0] || '',
+          tags,
+          emotes
         },
         drawings: drawings.map(d => {
           let data = null;
@@ -221,8 +226,10 @@ export function apiRoutes() {
     try {
       const kind = String(req.body?.kind || '');
       const id = String(req.body?.id || '');
-      const slot = kind === 'emote' ? Math.max(0, Math.min(3, Number(req.body?.slot) | 0)) : null;
-      const rows = await db.query('SELECT skin, tag, emotes, inventory FROM users WHERE id = ?', [req.user.id]);
+      // Slots : 0..4 pour les EMOTES et les TAGS (5 équipables).
+      const slot = (kind === 'emote' || kind === 'tag')
+        ? Math.max(0, Math.min(4, Number(req.body?.slot) | 0)) : null;
+      const rows = await db.query('SELECT skin, tag, tags, emotes, inventory FROM users WHERE id = ?', [req.user.id]);
       const u = rows[0];
       if (!u) return res.status(401).json({ error: 'AUTH_REQUIRED' });
       const owned = jsonArr(u.inventory);
@@ -237,8 +244,15 @@ export function apiRoutes() {
         res.json({ ok: true, equipped: { skin: id } });
       } else if (kind === 'tag') {
         if (id !== '' && !itemById('tag', id) && !customOk(id)) return res.status(400).json({ error: 'BAD_ITEM' });
-        await db.query('UPDATE users SET tag = ? WHERE id = ?', [id, req.user.id]);
-        res.json({ ok: true, equipped: { tag: id } });
+        // Tag principal = premier slot de la liste (compat ancien champ `tag`).
+        let tags = jsonArr(u.tags);
+        if (!tags.length && u.tag) tags = [String(u.tag)];
+        if (id === '' || tags.includes(id)) tags = tags.filter(t => t !== id);        // toggle : retire
+        else if (tags.length >= 5) return res.status(400).json({ error: 'SLOTS_FULL' });
+        else tags.push(id);
+        await db.query('UPDATE users SET tags = ?, tag = ? WHERE id = ?',
+          [JSON.stringify(tags.slice(0, 5)), tags[0] || '', req.user.id]);
+        res.json({ ok: true, equipped: { tag: tags[0] || '', tags: tags.slice(0, 5) } });
       } else if (kind === 'emote') {
         const emotes = jsonArr(u.emotes);
         const target = itemById('emote', id);
@@ -249,12 +263,12 @@ export function apiRoutes() {
           const others = emotes.filter((e, i) => i !== slot && e !== id);
           while (others.length < slot) others.push('');
           others[slot] = id;
-          const list = others.filter(Boolean).slice(0, 4);
+          const list = others.filter(Boolean).slice(0, 5);
           await db.query('UPDATE users SET emotes = ? WHERE id = ?', [JSON.stringify(list), req.user.id]);
           return res.json({ ok: true, equipped: { emotes: list } });
         }
         if (emotes.includes(id)) return res.status(409).json({ error: 'ALREADY_EQUIPPED' });
-        if (emotes.length >= 4) return res.status(400).json({ error: 'SLOTS_FULL' });
+        if (emotes.length >= 5) return res.status(400).json({ error: 'SLOTS_FULL' });
         const list = [...emotes, id];
         await db.query('UPDATE users SET emotes = ? WHERE id = ?', [JSON.stringify(list), req.user.id]);
         res.json({ ok: true, equipped: { emotes: list } });
@@ -262,6 +276,11 @@ export function apiRoutes() {
         const list = jsonArr(u.emotes).filter(e => e !== id);
         await db.query('UPDATE users SET emotes = ? WHERE id = ?', [JSON.stringify(list), req.user.id]);
         res.json({ ok: true, equipped: { emotes: list } });
+      } else if (kind === 'tag_remove') {
+        let tags = jsonArr(u.tags).filter(t => t !== id);
+        await db.query('UPDATE users SET tags = ?, tag = ? WHERE id = ?',
+          [JSON.stringify(tags.slice(0, 5)), tags[0] || '', req.user.id]);
+        res.json({ ok: true, equipped: { tag: tags[0] || '', tags: tags.slice(0, 5) } });
       } else {
         return res.status(400).json({ error: 'BAD_KIND' });
       }

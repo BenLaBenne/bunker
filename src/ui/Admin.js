@@ -160,7 +160,7 @@ export class Admin {
       this.caps = capacities;
       box.innerHTML = `
         <div class="admin-actions"><button class="mini-btn primary" data-act="new">+ NOUVELLE CAPACITÉ</button>
-        <span class="footnote">Une capacité = stats + POUVOIR spécial (l'attaque est la même pour tous).</span></div>
+        <span class="footnote">Une capacité = stats + POUVOIR spécial. L'attaque est partagée — ses DÉGÂTS sont réglables par capacité (DÉGÂTS).</span></div>
         ${capacities.map(c => `
         <div class="fighter-card unlocked" style="--fc:${esc(c.color || '#3adcd4')}" data-id="${esc(c.id)}">
           <div class="fc-head"><i class="fc-dot"></i><b>${esc(c.name)}</b>
@@ -173,6 +173,7 @@ export class Admin {
             <div><span>PV</span><b>${c.hp}</b></div>
             <div><span>VITESSE</span><b>${c.speed}</b></div>
             <div><span>MUNITIONS</span><b>${c.ammo}</b></div>
+            <div><span>DÉGÂTS</span><b>${c.attack?.dmg ?? c.dmg ?? 560}</b></div>
             <div><span>POUVOIR</span><b>⚡ ${esc(c.power?.name || c.power?.kind || '?')}</b></div>
             <div><span>COOLDOWN</span><b>${c.power?.cd ?? '?'} s</b></div>
             <div><span>DÉBLOCAGE</span><b>${c.trophies} 🏆</b></div>
@@ -234,6 +235,7 @@ export class Admin {
           ${this.field('PV', 'af-hp', f.hp)}
           ${this.field('Vitesse', 'af-speed', f.speed)}
           ${this.field('Munitions', 'af-ammo', f.ammo)}
+          ${this.field('DÉGÂTS du tir (par capacité)', 'af-dmg', f.dmg ?? (f.attack && f.attack.dmg) ?? 560, 'number', '10')}
           ${this.field('Recharge (s)', 'af-reload', f.reload, 'number', '0.1')}
           ${this.field('Échelle', 'af-scale', f.scale, 'number', '0.02')}
         </div>
@@ -288,6 +290,7 @@ export class Admin {
       hp: this.num('af-hp', 3600),
       speed: this.num('af-speed', 220),
       ammo: this.num('af-ammo', 3),
+      dmg: this.num('af-dmg', 560),          // DÉGÂTS du tir — réglables par capacité
       reload: this.num('af-reload', 1.5),
       scale: this.num('af-scale', 1),
       descr: document.getElementById('af-descr').value,

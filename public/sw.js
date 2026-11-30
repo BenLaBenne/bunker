@@ -1,6 +1,6 @@
 // public/sw.js — Service Worker : navigation + modules en réseau-first (une
 // mise à jour = visible immédiatement), gros assets en cache-first.
-const VERSION = 'oxide-v7';   // bump : capacités → pouvoirs + mise en page sans scroll
+const VERSION = 'oxide-v8';   // bump : multi-parties, cosmétiques (dock menu + 5 emotes/tags), dégâts admin, WebGL context-lost
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/', '/index.html', '/css/app.css', '/vendor/pixi.min.js', '/manifest.webmanifest',
